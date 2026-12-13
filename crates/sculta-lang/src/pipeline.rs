@@ -680,6 +680,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "tangents" => 3,
         "decal_anchor" | "anchor" => 6,
         "vcolor" | "bake_color" => 1,
+        "shader" => 1,
         "solidify" | "deform" | "bisect" => 3,
         _ => return None,
     })
@@ -844,6 +845,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "anchor",
     "vcolor",
     "bake_color",
+    "shader",
     "remesh",
     "bisect",
     "pivot",
@@ -1025,6 +1027,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "unwrap" | "uv" => &["angle", "margin"],
         "tangents" => &["mode", "origin", "at", "axis"],
         "decal_anchor" | "anchor" => &["name", "size", "at", "origin", "normal", "up", "mode"],
+        "shader" => &["src", "preset", "file", "size", "tile", "faces", "tag", "name", "seed", "bump"],
         "vcolor" | "bake_color" => &[
             "color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces",
             "multiply",
@@ -2761,7 +2764,7 @@ impl<'a> Parser<'a> {
             | "pattern_linear" | "pattern_radial" | "array" | "radial" | "mat" | "material"
             | "color" | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
             | "unwrap" | "uv" | "tangents" | "decal_anchor" | "anchor" | "vcolor"
-            | "bake_color" | "remesh" | "bisect" | "pivot" => {
+            | "bake_color" | "shader" | "remesh" | "bisect" | "pivot" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
                 }
@@ -4209,6 +4212,95 @@ impl<'a> Parser<'a> {
             "decal_anchor" | "anchor" => {
                 let anchor = parse_decal_anchor_val(&pos, &kw, Some(&mesh), &ctx)?;
                 mesh.add_decal_anchor(anchor);
+                Ok(mesh)
+            }
+            "shader" => {
+                let src = kw
+                    .get("src")
+                    .or_else(|| kw.get("preset"))
+                    .or_else(|| kw.get("file"))
+                    .or_else(|| pos.first())
+                    .ok_or_else(|| {
+                        format!(
+                            "{ctx}: missing shader: a preset ({}), a graph .json file or inline JSON",
+                            sculta_core::shader::presets::names().join(", ")
+                        )
+                    })?
+                    .as_str(&ctx)?
+                    .trim()
+                    .to_string();
+                let mut sh = if src.starts_with('{') {
+                    sculta_core::shader::Shader::parse(&src).map_err(|e| format!("{ctx}: {e}"))?
+                } else if let Some(p) = sculta_core::shader::presets::get(&src) {
+                    p
+                } else if src.to_ascii_lowercase().ends_with(".json") || self.scene.read_text_asset(&src).is_ok() {
+                    let text = self.scene.read_text_asset(&src).map_err(|e| format!("{ctx}: {e}"))?;
+                    sculta_core::shader::Shader::parse(&text).map_err(|e| format!("{ctx}: {src}: {e}"))?
+                } else {
+                    return Err(format!(
+                        "{ctx}: unknown shader '{src}' (presets: {}; or give a .json graph file or inline JSON)",
+                        sculta_core::shader::presets::names().join(", ")
+                    ));
+                };
+                if let Some(v) = kw.get("seed") {
+                    let seed = v.as_num(&ctx)?;
+                    if !(0.0..=u32::MAX as f64).contains(&seed) {
+                        return Err(format!("{ctx}: seed must be a whole number >= 0"));
+                    }
+                    sh.seed = seed as u32;
+                }
+                if let Some(v) = kw.get("bump") {
+                    sh.bump_strength = v.as_num(&ctx)?.max(0.0) as f32;
+                }
+                let size = match kw.get("size") {
+                    Some(v) => {
+                        let n = v.as_num(&ctx)?;
+                        if !(8.0..=2048.0).contains(&n) {
+                            return Err(format!("{ctx}: size must be 8..=2048 pixels, got {n}"));
+                        }
+                        n as usize
+                    }
+                    None => sh.size.min(2048),
+                };
+                let tile = match kw.get("tile") {
+                    Some(v) => {
+                        let t = v.as_num(&ctx)?;
+                        if !(t.is_finite() && t > 0.0) {
+                            return Err(format!("{ctx}: tile must be a positive length (model units per texture repeat)"));
+                        }
+                        t
+                    }
+                    // One repeat per metre by default, whatever the scene unit.
+                    None => 1.0 / self.scene.unit.meters_per_unit(),
+                };
+                let tag_filter = kw
+                    .get("faces")
+                    .or_else(|| kw.get("tag"))
+                    .map(|v| v.as_str(&ctx))
+                    .transpose()?;
+                let name = match kw.get("name") {
+                    Some(v) => v.as_str(&ctx)?.to_string(),
+                    None => sh.name.clone(),
+                };
+                let selected: Vec<usize> = match tag_filter {
+                    None => (0..mesh.faces.len()).collect(),
+                    Some(t) => {
+                        let sel = FaceSelector::parse_simple(t).map_err(|e| format!("{ctx}: {e}"))?;
+                        sel.select(&mesh)
+                    }
+                };
+                if selected.is_empty() {
+                    return Err(format!("{ctx}: faces='{}' matches no faces", tag_filter.unwrap_or("")));
+                }
+                let baked = sh.bake_size(size);
+                let mat = sculta_core::shader::apply::material_from_baked(&baked, &name);
+                let projected = sculta_core::shader::apply::box_project_uvs(&mut mesh, &selected, tile);
+                mesh.assign_material(mat, tag_filter);
+                self.scene.push_note(format!(
+                    "shader '{name}': {size}px maps on {} faces ({} box-projected, tile={tile})",
+                    selected.len(),
+                    projected
+                ));
                 Ok(mesh)
             }
             "vcolor" | "bake_color" => {

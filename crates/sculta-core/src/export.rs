@@ -140,6 +140,12 @@ impl<'a> GlbTextures<'a> {
         if let Some(t) = &mat.emissive_tex {
             obj["emissiveTexture"] = serde_json::json!({ "index": self.index(t) });
         }
+        if let Some(t) = &mat.metallic_roughness_tex {
+            obj["pbrMetallicRoughness"]["metallicRoughnessTexture"] = serde_json::json!({ "index": self.index(t) });
+        }
+        if let Some(t) = &mat.normal_tex {
+            obj["normalTexture"] = serde_json::json!({ "index": self.index(t) });
+        }
     }
 
     fn index(&mut self, t: &'a Texture) -> usize {
@@ -203,8 +209,12 @@ impl<'a> GlbTextures<'a> {
 }
 
 fn gltf_material_dedup_key(mat: &Material) -> String {
+    // Materials that differ only in their images must stay separate glTF materials.
+    let tex_id = |t: &Option<Texture>| {
+        t.as_ref().map_or((0usize, 0usize), |t| (std::sync::Arc::as_ptr(&t.data).cast::<u8>() as usize, t.data.len()))
+    };
     format!(
-        "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}",
+        "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}:{:?}",
         mat.name,
         mat.color,
         mat.metallic,
@@ -214,6 +224,12 @@ fn gltf_material_dedup_key(mat: &Material) -> String {
         mat.transmission,
         mat.ior,
         mat.double_sided,
+        [
+            tex_id(&mat.base_color_tex),
+            tex_id(&mat.emissive_tex),
+            tex_id(&mat.metallic_roughness_tex),
+            tex_id(&mat.normal_tex),
+        ],
     )
 }
 
@@ -473,7 +489,10 @@ fn compute_group_tangents(
             ];
             let b = tan2[k];
             let handed = n_cross_t[0] * b[0] + n_cross_t[1] * b[1] + n_cross_t[2] * b[2];
-            let w = if handed < 0.0 { -1.0f32 } else { 1.0f32 };
+            // `uvs` are already in glTF space (V flipped, image top at v = 0), so `tan2`
+            // points down the image. glTF normal maps are +Y up, so the bitangent
+            // `cross(N, T) * w` must point up the image, the opposite way: flip the sign.
+            let w = if handed > 0.0 { -1.0f32 } else { 1.0f32 };
             out.push([tu[0] as f32, tu[1] as f32, tu[2] as f32, w]);
         } else {
             let fb = ortho_unit_f32(normals[k]);

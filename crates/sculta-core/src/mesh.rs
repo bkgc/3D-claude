@@ -157,6 +157,16 @@ pub struct Material {
     /// glTF `emissiveTexture`, sampled with the faces' `uvs` (`TEXCOORD_0`).
     #[serde(skip)]
     pub emissive_tex: Option<Texture>,
+    /// glTF `metallicRoughnessTexture` (G = roughness, B = metallic), multiplied by the factors.
+    #[serde(skip)]
+    pub metallic_roughness_tex: Option<Texture>,
+    /// glTF tangent-space `normalTexture` (OpenGL / +Y convention); exported with `TANGENT`s.
+    #[serde(skip)]
+    pub normal_tex: Option<Texture>,
+    /// Display-sRGB average of the base colour texture. The software preview renderer does not
+    /// sample textures, so it tints the material with this instead.
+    #[serde(skip)]
+    pub tex_preview_color: Option<[f32; 3]>,
 }
 
 impl Default for Material {
@@ -173,6 +183,9 @@ impl Default for Material {
             double_sided: false,
             base_color_tex: None,
             emissive_tex: None,
+            metallic_roughness_tex: None,
+            normal_tex: None,
+            tex_preview_color: None,
         }
     }
 }

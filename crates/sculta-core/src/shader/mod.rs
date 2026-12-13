@@ -26,6 +26,7 @@
 //! Use [`Shader::parse`] (or [`presets::get`]), then [`Shader::bake`]; [`Baked`] encodes each
 //! map as a PNG and [`preview::render_sphere`] draws a material-ball preview.
 
+pub mod apply;
 pub mod noise;
 mod nodes;
 pub mod presets;
