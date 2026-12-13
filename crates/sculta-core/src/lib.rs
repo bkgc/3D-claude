@@ -31,6 +31,7 @@ pub mod primitives;
 pub mod remesh;
 pub mod render;
 pub mod scene;
+pub mod shader;
 pub mod selector;
 pub(crate) mod simd;
 pub mod spatial;

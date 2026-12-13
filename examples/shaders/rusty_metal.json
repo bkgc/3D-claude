@@ -1,0 +1,17 @@
+{
+  "name": "rusty_metal",
+  "nodes": {
+    "n":     { "type": "noise", "scale": 3, "detail": 8, "roughness": 0.65 },
+    "mask":  { "type": "map_range", "value": "@n", "from_min": 0.5, "from_max": 0.58,
+               "interpolation": "smoothstep" },
+    "spots": { "type": "noise", "scale": 20, "detail": 4 },
+    "rust":  { "type": "color_ramp", "fac": "@spots",
+               "stops": [[0.3, "#4a2210"], [0.6, "#8b4513"], [0.8, "#b8682c"]] },
+    "col":   { "type": "mix", "fac": "@mask", "a": "#8f969c", "b": "@rust" },
+    "metal": { "type": "invert", "color": "@mask" },
+    "rough": { "type": "map_range", "value": "@mask", "to_min": 0.3, "to_max": 0.9 },
+    "h":     { "type": "math", "op": "multiply", "a": "@mask", "b": "@spots" }
+  },
+  "output": { "base_color": "@col", "metallic": "@metal", "roughness": "@rough",
+              "height": "@h", "bump_strength": 1.5 }
+}

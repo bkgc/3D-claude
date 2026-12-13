@@ -1,0 +1,12 @@
+{
+  "name": "bricks",
+  "nodes": {
+    "b":     { "type": "brick", "scale": 4, "color1": "#8a3b26", "color2": "#b5603f",
+               "mortar": "#b9b2a4", "mortar_size": 0.03, "mortar_smooth": 0.3 },
+    "dirt":  { "type": "noise", "scale": 12, "detail": 6, "roughness": 0.65 },
+    "col":   { "type": "mix", "blend": "overlay", "fac": 0.45, "a": "@b", "b": "@dirt.color" },
+    "solid": { "type": "invert", "color": "@b.fac" },
+    "h":     { "type": "math", "op": "multiply_add", "a": "@dirt", "b": 0.15, "c": "@solid" }
+  },
+  "output": { "base_color": "@col", "roughness": 0.9, "height": "@h", "bump_strength": 2.5 }
+}

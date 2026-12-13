@@ -1962,16 +1962,51 @@ impl BitWriter {
     }
 }
 
+/// Encode a studio framebuffer as an RGB (or RGBA when it carries alpha) PNG.
+fn encode_png(fb: &Framebuffer) -> Vec<u8> {
+    let channels = if fb.alpha.is_empty() { 3 } else { 4 };
+    encode_png_rows(fb.w, fb.h, channels, |y, dst| {
+        let start = y * fb.w;
+        let rgb = &fb.rgb[start * 3..(start + fb.w) * 3];
+        if channels == 4 {
+            for (x, px) in dst.chunks_exact_mut(4).enumerate() {
+                let a = fb.alpha[start + x];
+                let i = 3 * x;
+                let pixel = if a == 0 { [0; 4] } else { [rgb[i], rgb[i + 1], rgb[i + 2], a] };
+                px.copy_from_slice(&pixel);
+            }
+        } else {
+            dst.copy_from_slice(rgb);
+        }
+    })
+}
+
+/// Encode a row-major 8-bit image with `channels` = 1 (gray), 2 (gray + alpha), 3 (RGB) or
+/// 4 (RGBA) bytes per pixel as a PNG. `data` holds `w * h * channels` bytes, top row first.
+pub fn encode_png_raw(
+    w: usize,
+    h: usize,
+    channels: usize,
+    data: &[u8],
+) -> Vec<u8> {
+    let row_len = w * channels;
+    encode_png_rows(w, h, channels, |y, dst| {
+        dst.copy_from_slice(&data[y * row_len..(y + 1) * row_len]);
+    })
+}
+
 /// Zero-dependency pure-Rust L1-streaming PNG encoder (2-row ring buffer = ~3 KB instead of 786 KB!).
 /// Combines PNG Sub-filter + RFC 1951 Fixed-Huffman LZ77/RLE + incremental Adler-32 in one L1-hot pass.
-fn encode_png(fb: &Framebuffer) -> Vec<u8> {
-    let (w, h) = (fb.w as u32, fb.h as u32);
-    let channels = if fb.alpha.is_empty() { 3 } else { 4 };
-    let row_len = fb.w * channels;
+/// `row(y, dst)` writes the `w * channels` raw bytes of scanline `y`.
+fn encode_png_rows(w: usize, h: usize, channels: usize, mut row: impl FnMut(usize, &mut [u8])) -> Vec<u8> {
+    debug_assert!((1..=4).contains(&channels));
+    let row_len = w * channels;
     let stride = 1 + row_len;
-    let raw_len = (h as usize) * stride;
+    let raw_len = h * stride;
     let check_stride = stride <= 32768;
+    let (w, h) = (w as u32, h as u32);
 
+    let mut raw = vec![0u8; row_len];
     let mut cur_row = vec![0u8; stride];
     let mut prev_row = vec![0u8; stride];
 
@@ -1988,22 +2023,10 @@ fn encode_png(fb: &Framebuffer) -> Vec<u8> {
     for y in 0..(h as usize) {
         // 1. Sub-filter scanline into L1-resident `cur_row`
         cur_row[0] = 1u8;
-        let start = y * fb.w;
-        let rgb = &fb.rgb[start * 3..(start + fb.w) * 3];
-        if channels == 4 {
-            let mut left = [0; 4];
-            for (x, dst) in cur_row[1..].chunks_exact_mut(4).enumerate() {
-                let a = fb.alpha[start + x];
-                let i = 3 * x;
-                let pixel = if a == 0 { [0; 4] } else { [rgb[i], rgb[i + 1], rgb[i + 2], a] };
-                for i in 0..4 {
-                    dst[i] = pixel[i].wrapping_sub(left[i]);
-                }
-                left = pixel;
-            }
-        } else {
-            cur_row[1..4].copy_from_slice(&rgb[..3]);
-            for ((d, &cur), &left) in cur_row[4..].iter_mut().zip(&rgb[3..]).zip(rgb) {
+        row(y, &mut raw);
+        cur_row[1..=channels.min(row_len)].copy_from_slice(&raw[..channels.min(row_len)]);
+        if row_len > channels {
+            for ((d, &cur), &left) in cur_row[1 + channels..].iter_mut().zip(&raw[channels..]).zip(&raw) {
                 *d = cur.wrapping_sub(left);
             }
         }
@@ -2125,7 +2148,12 @@ fn encode_png(fb: &Framebuffer) -> Vec<u8> {
     ihdr[0..4].copy_from_slice(&w.to_be_bytes());
     ihdr[4..8].copy_from_slice(&h.to_be_bytes());
     ihdr[8] = 8; // bit depth
-    ihdr[9] = if channels == 4 { 6 } else { 2 }; // RGBA or RGB
+    ihdr[9] = match channels {
+        1 => 0, // gray
+        2 => 4, // gray + alpha
+        3 => 2, // RGB
+        _ => 6, // RGBA
+    };
     ihdr[10] = 0; // compression
     ihdr[11] = 0; // filter
     ihdr[12] = 0; // interlace

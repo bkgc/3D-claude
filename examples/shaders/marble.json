@@ -1,0 +1,16 @@
+{
+  "name": "marble",
+  "nodes": {
+    "wave":  { "type": "wave", "scale": 1, "direction": "diagonal", "profile": "sine",
+               "distortion": 7, "detail": 6, "detail_scale": 1.5, "detail_roughness": 0.6 },
+    "centre": { "type": "math", "op": "subtract", "a": "@wave", "b": 0.5 },
+    "dist":  { "type": "math", "op": "absolute", "a": "@centre" },
+    "vein":  { "type": "map_range", "value": "@dist", "from_min": 0.0, "from_max": 0.08,
+               "to_min": 1.0, "to_max": 0.0, "interpolation": "smoothstep" },
+    "cloud": { "type": "noise", "scale": 3, "detail": 6 },
+    "faint": { "type": "math", "op": "multiply", "a": "@vein", "b": "@cloud", "clamp": true },
+    "base":  { "type": "color_ramp", "fac": "@cloud", "stops": [[0.3, "#d9d6cf"], [0.8, "#f5f3ef"]] },
+    "col":   { "type": "mix", "fac": "@faint", "a": "@base", "b": "#4f535a" }
+  },
+  "output": { "base_color": "@col", "roughness": 0.1, "height": "@faint", "bump_strength": 0.15 }
+}

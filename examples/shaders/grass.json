@@ -1,0 +1,12 @@
+{
+  "name": "grass",
+  "nodes": {
+    "big":   { "type": "noise", "scale": 3, "detail": 4 },
+    "thin":  { "type": "mapping", "scale": [1, 4, 1] },
+    "blade": { "type": "noise", "vector": "@thin", "scale": 30, "detail": 2 },
+    "f":     { "type": "math", "op": "multiply_add", "a": "@blade", "b": 0.5, "c": "@big" },
+    "col":   { "type": "color_ramp", "fac": "@f",
+               "stops": [[0.35, "#2c4a14"], [0.7, "#4f7d22"], [1.0, "#7a9a3a"]] }
+  },
+  "output": { "base_color": "@col", "roughness": 0.95, "height": "@blade", "bump_strength": 1.5 }
+}
