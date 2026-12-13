@@ -4,6 +4,8 @@
 >
 > **Animación:** `animate("molino/rotor", preset="spin")` agrega keyframes a piezas y grupos, que se exportan como animación glTF y como acciones de Blender en el `.blend`. Ejemplos con texturas procedurales en [examples/animated/](examples/animated/). Guía: [docs/how-to/animation.md](docs/how-to/animation.md).
 >
+> **Modificadores:** `deform("twist"|"taper"|"stretch"|"cast"|"smooth"|"displace", ...)` y `boolean("union"|"difference"|"intersect", b)` funcionan como los modificadores de Blender, y la exportación a `.blend` los deja vivos y editables. Ejemplos en [examples/modifiers/](examples/modifiers/). Guía: [docs/how-to/modifiers.md](docs/how-to/modifiers.md).
+>
 > *This repository is a fork of [Sculta](https://github.com/wrong-nebula/sculta) by its original authors, kept with its full history and distributed under GPL-3.0-or-later. 3D-claude adds procedural shader / texture generation on top.*
 
 # Sculta

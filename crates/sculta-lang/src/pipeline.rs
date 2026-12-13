@@ -663,6 +663,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
 fn max_pipe_positional(op_name: &str) -> Option<usize> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => 1,
+        "boolean" => 2,
         "bevel" => 3,
         "shell" | "extrude" | "subsurf" | "subdiv" => 2,
         "inset" => 3,
@@ -805,6 +806,7 @@ const CALL_NAMES: &[&str] = &[
 ];
 
 const PIPE_OP_NAMES: &[&str] = &[
+    "boolean",
     "add",
     "union",
     "cut",
@@ -993,6 +995,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
 fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at"],
+        "boolean" => &["op", "operation", "other", "at"],
         "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d"],
@@ -1028,7 +1031,8 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "pivot" => &["mode", "at"],
         "solidify" => &["t", "thickness", "offset", "open_top"],
         "deform" => &[
-            "mode", "axis", "path", "corners", "angle", "factor", "subdivs",
+            "mode", "axis", "path", "corners", "angle", "factor", "subdivs", "shape", "size", "at",
+            "repeat", "src", "preset", "file", "strength", "mid", "tile", "seed",
         ],
         "unwrap" | "uv" => &["angle", "margin"],
         "tangents" => &["mode", "origin", "at", "axis"],
@@ -1086,11 +1090,26 @@ struct Parser<'a> {
     invariant_err: Option<crate::LangError>,
     /// First name-only assignment for each material in this evaluation.
     name_only_mats: HashMap<String, NameOnlyMaterial>,
+    /// Blender-style modifier the op being applied adds to the live stack (see
+    /// [`sculta_core::modifiers`]), set by the op and taken in `apply_pipe_op_certified`.
+    pending_live: Option<PendingLive>,
 }
+
+/// A modifier an op just applied, for the mesh's live stack.
+struct PendingLive {
+    /// The mesh just before the modifier, the stack's base when a new stack starts.
+    fresh_base: PolyMesh,
+    m: sculta_core::modifiers::LiveMod,
+    /// The modifier cannot go on top of the earlier ones (simple deforms subdivide first).
+    needs_fresh: bool,
+}
+
+/// Largest mesh (in vertices) whose modifiers are kept live for the `.blend` export.
+const MAX_LIVE_VERTS: usize = 400_000;
 
 #[inline]
 fn is_boolean_op(name: &str) -> bool {
-    matches!(name, "add" | "union" | "cut" | "sub" | "diff" | "intersect")
+    matches!(name, "add" | "union" | "cut" | "sub" | "diff" | "intersect" | "boolean")
 }
 
 #[inline]
@@ -2904,7 +2923,7 @@ impl<'a> Parser<'a> {
                 return Ok(Val::Bool(true));
             }
             // Functional call equivalents of pipeline ops: e.g. cut(base, cyl(...)), bevel(nut, top_rim, 0.1)
-            "add" | "union" | "cut" | "sub" | "diff" | "intersect" | "bevel" | "shell"
+            "add" | "union" | "cut" | "sub" | "diff" | "intersect" | "boolean" | "bevel" | "shell"
             | "extrude" | "inset" | "subsurf" | "subdiv" | "move" | "translate" | "rot"
             | "rotate" | "scale" | "align_z0" | "align" | "on" | "place_on" | "mirror"
             | "pattern_linear" | "pattern_radial" | "array" | "radial" | "mat" | "material"
@@ -3440,6 +3459,34 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A shader graph's JSON from a preset name, a `.json` file or inline JSON, with the label
+    /// errors about it start with.
+    fn shader_source_text(&mut self, src: &str, ctx: &str) -> Result<(String, String), String> {
+        let text = if src.starts_with('{') {
+            src.to_string()
+        } else if let Some(t) = sculta_core::shader::presets::source(src) {
+            t.to_string()
+        } else if src.to_ascii_lowercase().ends_with(".json") || self.scene.read_text_asset(src).is_ok() {
+            self.scene.read_text_asset(src).map_err(|e| format!("{ctx}: {e}"))?
+        } else {
+            return Err(format!(
+                "{ctx}: unknown shader '{src}' (presets: {}; or give a .json graph file or inline JSON)",
+                sculta_core::shader::presets::names().join(", ")
+            ));
+        };
+        let label = if src.starts_with('{') { String::new() } else { format!("{src}: ") };
+        Ok((text, label))
+    }
+
+    /// Record a Blender-style modifier the current op applied to `before`.
+    fn set_pending_live(&mut self, before: &PolyMesh, m: sculta_core::modifiers::LiveMod, needs_fresh: bool) {
+        self.pending_live = (before.verts.len() <= MAX_LIVE_VERTS).then(|| PendingLive {
+            fresh_base: before.clone(),
+            m,
+            needs_fresh,
+        });
+    }
+
     fn apply_pipe_op(
         &mut self,
         mesh: Arc<PolyMesh>,
@@ -3456,6 +3503,104 @@ impl<'a> Parser<'a> {
     }
 
     fn apply_pipe_op_certified(
+        &mut self,
+        mesh: Arc<PolyMesh>,
+        known_certs: Option<(bool, bool)>,
+        op_name: &str,
+        pos: Vec<Val>,
+        kw: HashMap<String, Val>,
+        line: usize,
+    ) -> Result<(PolyMesh, Option<(bool, bool)>), String> {
+        // The live modifier stack of the input, when it still describes it, and a copy of the
+        // input so the stack can follow moves and turns.
+        let live_in = mesh.live_stack().cloned().map(|st| (st, (*mesh).clone(), pos.clone(), kw.clone()));
+        self.pending_live = None;
+        let mut res = self.apply_pipe_op_certified_raw(mesh, known_certs, op_name, pos, kw, line)?;
+        let pending = self.pending_live.take();
+        let out = &mut res.0;
+        match (pending, live_in) {
+            (Some(p), prior) => {
+                sculta_core::modifiers::push_live(prior.map(|l| l.0), p.fresh_base, p.m, p.needs_fresh, out);
+            }
+            (None, Some((stack, input, pos, kw))) => {
+                let kept = self.carry_live_stack(stack, &input, out, op_name, pos, kw, line);
+                out.set_live_stack(kept);
+            }
+            (None, None) => {
+                if out.render_meta.as_ref().is_some_and(|m| m.live.is_some()) {
+                    out.set_live_stack(None);
+                }
+            }
+        }
+        Ok(res)
+    }
+
+    /// Keep a live stack through an op that is not itself a modifier: an op that leaves the
+    /// geometry alone (materials, shaders, UVs, shading) is replayed on the stack's meshes, and
+    /// a move, turn or uniform scale moves the stack. Anything else applies the modifiers.
+    #[expect(clippy::too_many_arguments, reason = "the op, its input and the live state travel together")]
+    fn carry_live_stack(
+        &mut self,
+        stack: sculta_core::modifiers::LiveStack,
+        input: &PolyMesh,
+        out: &PolyMesh,
+        op_name: &str,
+        pos: Vec<Val>,
+        kw: HashMap<String, Val>,
+        line: usize,
+    ) -> Option<sculta_core::modifiers::LiveStack> {
+        use sculta_core::modifiers::LiveMod;
+        let out_fp = out.geometry_fingerprint();
+        if out_fp == stack.result_fp {
+            if is_boolean_op(op_name) {
+                return None;
+            }
+            // Replay quietly: same op ids and notes as without the stack.
+            let counter = self.scene.op_counter();
+            let notes = self.scene.query_notes.len();
+            let replay = |m: PolyMesh, this: &mut Self| -> Option<PolyMesh> {
+                let fp = m.geometry_fingerprint();
+                let r = this.apply_pipe_op_inner(m, op_name, pos.clone(), kw.clone(), line).ok()?;
+                (r.geometry_fingerprint() == fp).then_some(r)
+            };
+            let mut st = stack;
+            let ok = (|| {
+                let base = std::mem::take(&mut st.base);
+                st.base = replay(base, self)?;
+                let n_cutters: usize = st
+                    .mods
+                    .iter()
+                    .map(|m| match m {
+                        LiveMod::Boolean { cutters, .. } => cutters.len(),
+                        _ => 0,
+                    })
+                    .sum();
+                if n_cutters > 16 {
+                    return None;
+                }
+                for m in &mut st.mods {
+                    if let LiveMod::Boolean { cutters, .. } = m {
+                        for c in cutters.iter_mut() {
+                            *c = replay(std::mem::take(c), self)?;
+                        }
+                    }
+                }
+                Some(())
+            })();
+            self.scene.set_op_counter(counter);
+            self.scene.query_notes.truncate(notes);
+            self.pending_live = None;
+            ok?;
+            st.result_fp = out_fp;
+            return Some(st);
+        }
+        let sim = sculta_core::modifiers::fit_similarity(input, out)?;
+        let mut st = sculta_core::modifiers::transform_stack(&stack, &sim)?;
+        st.result_fp = out_fp;
+        Some(st)
+    }
+
+    fn apply_pipe_op_certified_raw(
         &mut self,
         mesh: Arc<PolyMesh>,
         known_certs: Option<(bool, bool)>,
@@ -3499,12 +3644,38 @@ impl<'a> Parser<'a> {
         }
         check_positional_count(pos.len(), max_pipe_positional(op_name), allowed_pipe_kwargs(op_name), &ctx)?;
         let op_id = self.scene.next_op();
-        let kind = match op_name {
-            "add" | "union" => BoolOp::Union,
-            "intersect" => BoolOp::Intersect,
-            _ => BoolOp::Difference,
+        // Blender's Boolean modifier: boolean("union"|"difference"|"intersect", operand).
+        let (kind, operand) = if op_name == "boolean" {
+            let op = kw
+                .get("op")
+                .or_else(|| kw.get("operation"))
+                .or_else(|| pos.first())
+                .ok_or(format!("{ctx}: missing operation (union|difference|intersect)"))?
+                .as_str(&ctx)?;
+            let kind = match op.to_ascii_lowercase().as_str() {
+                "union" | "add" | "join" => BoolOp::Union,
+                "difference" | "diff" | "cut" | "sub" | "subtract" => BoolOp::Difference,
+                "intersect" | "intersection" => BoolOp::Intersect,
+                other => {
+                    return Err(format!(
+                        "{ctx}: unknown boolean operation '{other}' (union|difference|intersect)"
+                    ))
+                }
+            };
+            let has_op_kw = kw.contains_key("op") || kw.contains_key("operation");
+            let operand = kw
+                .get("other")
+                .or_else(|| pos.get(if has_op_kw { 0 } else { 1 }))
+                .ok_or(format!("{ctx}: missing operand: a part, a mesh or a list of them"))?;
+            (kind, operand)
+        } else {
+            let kind = match op_name {
+                "add" | "union" => BoolOp::Union,
+                "intersect" => BoolOp::Intersect,
+                _ => BoolOp::Difference,
+            };
+            (kind, pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?)
         };
-        let operand = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?;
         // A list operand stands for its union: add/cut take every mesh as a tool;
         // intersect keeps what lies inside any of them.
         let mut others: Vec<PolyMesh> = match operand {
@@ -3543,6 +3714,42 @@ impl<'a> Parser<'a> {
         } else {
             vec![Vec3::ZERO]
         };
+        let live_base = (mesh.verts.len() <= MAX_LIVE_VERTS).then(|| (*mesh).clone());
+        let live_op = match kind {
+            BoolOp::Union => "UNION",
+            BoolOp::Intersect => "INTERSECT",
+            _ => "DIFFERENCE",
+        };
+        let placed_tools = |others: &[PolyMesh]| -> Vec<PolyMesh> {
+            placements
+                .iter()
+                .flat_map(|&p| {
+                    others.iter().map(move |o| {
+                        let mut inst = o.clone();
+                        inst.set_live_stack(None);
+                        if p.len_sq() > 1e-12 {
+                            inst.translate(p);
+                        }
+                        inst
+                    })
+                })
+                .collect()
+        };
+        if let Some(base) = live_base {
+            let cutters = placed_tools(&others);
+            // Blender intersects with each object of a collection in turn; Sculta keeps what lies
+            // inside any tool, so only a single intersect tool stays live.
+            let fits = !cutters.is_empty()
+                && cutters.iter().map(|c| c.verts.len()).sum::<usize>() <= MAX_LIVE_VERTS
+                && (kind != BoolOp::Intersect || cutters.len() == 1);
+            if fits {
+                self.pending_live = Some(PendingLive {
+                    fresh_base: base,
+                    m: sculta_core::modifiers::LiveMod::Boolean { op: live_op, cutters },
+                    needs_fresh: false,
+                });
+            }
+        }
         if placements.len() * others.len() > 1 {
             let tools: Vec<PolyMesh> = placements
                 .iter()
@@ -4211,7 +4418,7 @@ impl<'a> Parser<'a> {
                     .get("mode")
                     .or_else(|| pos.first())
                     .ok_or(format!(
-                        "{ctx}: missing deform mode (bend|twist|taper|curve|lattice)"
+                        "{ctx}: missing deform mode (bend|twist|taper|stretch|cast|smooth|displace|curve|lattice)"
                     ))?
                     .as_str(&ctx)?;
                 // The parameter each positional argument fills, as the arms below read them: the 3rd is
@@ -4221,7 +4428,10 @@ impl<'a> Parser<'a> {
                     "curve" => Some(&["mode", "path", "axis"]),
                     "lattice" => Some(&["mode", "corners"]),
                     "bend" | "twist" => Some(&["mode", "axis", "angle"]),
-                    "taper" => Some(&["mode", "axis", "factor"]),
+                    "taper" | "stretch" => Some(&["mode", "axis", "factor"]),
+                    "cast" => Some(&["mode", "shape", "factor"]),
+                    "smooth" => Some(&["mode", "factor", "repeat"]),
+                    "displace" => Some(&["mode", "src", "strength"]),
                     _ => None,
                 };
                 if let Some(slots) = slots {
@@ -4253,6 +4463,165 @@ impl<'a> Parser<'a> {
                         sculta_core::deform::deform_lattice(&mesh, &corners, op_id)
                             .map_err(|e| format!("{ctx}: {e}"))
                     }
+                    "cast" => {
+                        let shape = kw
+                            .get("shape")
+                            .or_else(|| pos.get(1))
+                            .map(|v| v.as_str(&ctx))
+                            .transpose()?
+                            .unwrap_or("sphere")
+                            .to_ascii_lowercase();
+                        let cylinder = match shape.as_str() {
+                            "sphere" => false,
+                            "cylinder" | "cyl" => true,
+                            other => {
+                                return Err(format!("{ctx}: deform('cast') shape must be sphere or cylinder, got '{other}'"))
+                            }
+                        };
+                        let factor = kw
+                            .get("factor")
+                            .or_else(|| pos.get(2))
+                            .map(|v| v.as_num(&ctx))
+                            .transpose()?
+                            .unwrap_or(0.5);
+                        if !factor.is_finite() {
+                            return Err(format!("{ctx}: deform('cast') factor must be a number"));
+                        }
+                        let size = kw.get("size").map(|v| v.as_num(&ctx)).transpose()?;
+                        let axis = match kw.get("axis") {
+                            Some(v) => axis_letter(Some(v), &ctx)?,
+                            None => 'z',
+                        };
+                        let center = match kw.get("at") {
+                            Some(v) => v.as_vec3(&ctx)?,
+                            None => mesh.aabb().center(),
+                        };
+                        let frame = sculta_core::modifiers::Frame::along(axis, center);
+                        let (out, size) = sculta_core::modifiers::cast(&mesh, cylinder, factor, size, frame)
+                            .map_err(|e| format!("{ctx}: {e}"))?;
+                        self.set_pending_live(
+                            &mesh,
+                            sculta_core::modifiers::LiveMod::Cast {
+                                shape: if cylinder { "CYLINDER" } else { "SPHERE" },
+                                factor,
+                                size,
+                                frame,
+                            },
+                            false,
+                        );
+                        Ok(out)
+                    }
+                    "smooth" => {
+                        let factor = kw
+                            .get("factor")
+                            .or_else(|| pos.get(1))
+                            .map(|v| v.as_num(&ctx))
+                            .transpose()?
+                            .unwrap_or(0.5);
+                        if !factor.is_finite() {
+                            return Err(format!("{ctx}: deform('smooth') factor must be a number"));
+                        }
+                        let repeat = whole_count(
+                            kw.get("repeat")
+                                .or_else(|| pos.get(2))
+                                .map(|v| v.as_num(&ctx))
+                                .transpose()?
+                                .unwrap_or(1.0),
+                            &ctx,
+                        )?;
+                        if repeat > 1000 {
+                            return Err(format!("{ctx}: deform('smooth') repeat must be 0..=1000, got {repeat}"));
+                        }
+                        let out = sculta_core::modifiers::smooth(&mesh, factor, repeat as u32);
+                        self.set_pending_live(
+                            &mesh,
+                            sculta_core::modifiers::LiveMod::Smooth { factor, repeat: repeat as u32 },
+                            false,
+                        );
+                        Ok(out)
+                    }
+                    "displace" => {
+                        let src = kw
+                            .get("src")
+                            .or_else(|| kw.get("preset"))
+                            .or_else(|| kw.get("file"))
+                            .or_else(|| pos.get(1))
+                            .ok_or_else(|| {
+                                format!(
+                                    "{ctx}: deform('displace') needs a shader with a height output: a preset ({}), a graph .json file or inline JSON",
+                                    sculta_core::shader::presets::names().join(", ")
+                                )
+                            })?
+                            .as_str(&ctx)?
+                            .trim()
+                            .to_string();
+                        let (text, label) = self.shader_source_text(&src, &ctx)?;
+                        let seed = match kw.get("seed") {
+                            Some(v) => {
+                                let seed = v.as_num(&ctx)?;
+                                if !(0.0..=u32::MAX as f64).contains(&seed) || seed.fract() != 0.0 {
+                                    return Err(format!("{ctx}: seed must be a whole number >= 0"));
+                                }
+                                Some(seed as u32)
+                            }
+                            None => None,
+                        };
+                        let (sh, _) = sculta_core::shader::Shader::parse_with_overrides(&text, seed, None)
+                            .map_err(|e| format!("{ctx}: {label}{e}"))?;
+                        let mpu = self.scene.unit.meters_per_unit();
+                        let strength = kw
+                            .get("strength")
+                            .or_else(|| pos.get(2))
+                            .map(|v| v.as_num(&ctx))
+                            .transpose()?
+                            // 5 cm by default, whatever the scene unit.
+                            .unwrap_or(0.05 / mpu);
+                        let mid = kw.get("mid").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5);
+                        if !strength.is_finite() || !mid.is_finite() {
+                            return Err(format!("{ctx}: deform('displace') strength and mid must be numbers"));
+                        }
+                        let size = match kw.get("size") {
+                            Some(v) => {
+                                let n = v.as_num(&ctx)?;
+                                if !(8.0..=2048.0).contains(&n) {
+                                    return Err(format!("{ctx}: size must be 8..=2048 pixels, got {n}"));
+                                }
+                                n as usize
+                            }
+                            None => sh.size.min(256),
+                        };
+                        let tile = match kw.get("tile") {
+                            Some(v) => {
+                                let t = v.as_num(&ctx)?;
+                                if !(t.is_finite() && t > 0.0) {
+                                    return Err(format!("{ctx}: tile must be a positive length (model units per texture repeat)"));
+                                }
+                                t
+                            }
+                            None => 1.0 / mpu,
+                        };
+                        let baked = sh.bake_size(size);
+                        let Some(h) = baked.height.as_ref() else {
+                            return Err(format!(
+                                "{ctx}: {label}the shader has no height output, so it cannot displace; use one with \"height\" (e.g. rock, bricks, wood)"
+                            ));
+                        };
+                        let height: Vec<u8> = h.iter().map(|&v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect();
+                        let (out, uvs) = sculta_core::modifiers::displace(&mesh, &height, size, tile, strength, mid)
+                            .map_err(|e| format!("{ctx}: {e}"))?;
+                        if mesh.faces.len() < 200 {
+                            self.scene.push_note(format!(
+                                "deform('displace'): the mesh has only {} faces, so the texture shows little; subdivide it first (e.g. | subsurf(3) or a finer primitive)",
+                                mesh.faces.len()
+                            ));
+                        }
+                        self.set_pending_live(
+                            &mesh,
+                            sculta_core::modifiers::LiveMod::Displace { strength, mid, uvs, size, height },
+                            false,
+                        );
+                        Ok(out)
+                    }
                     _ => {
                         let axis = axis_letter(kw.get("axis").or_else(|| pos.get(1)), &ctx)?;
                         let angle = kw
@@ -4274,10 +4643,26 @@ impl<'a> Parser<'a> {
                                 .unwrap_or(0.0),
                             &ctx,
                         )?;
-                        sculta_core::deform::deform_simple(
-                            &mesh, mode, axis, angle, factor, subdivs, op_id,
-                        )
-                        .map_err(|e| format!("{ctx}: {e}"))
+                        let prepared = sculta_core::deform::simple_deform_prepare(&mesh, mode, axis, angle, subdivs, op_id)
+                            .map_err(|e| format!("{ctx}: {e}"))?;
+                        let live = sculta_core::modifiers::simple_deform_mod(
+                            &prepared,
+                            mode,
+                            axis,
+                            angle,
+                            factor,
+                            self.scene.unit.meters_per_unit(),
+                        );
+                        let fresh = live.is_some().then(|| prepared.clone());
+                        let out = sculta_core::deform::simple_deform_apply(prepared, mode, axis, angle, factor)
+                            .map_err(|e| format!("{ctx}: {e}"))?;
+                        if let (Some(m), Some(base)) = (live, fresh) {
+                            // When the mesh is already cut where this deform cuts it (the same axis
+                            // and subdivs as the deform before), Blender can stack it on top.
+                            let sliced = base.geometry_fingerprint() == mesh.geometry_fingerprint();
+                            self.set_pending_live(&base, m, !sliced);
+                        }
+                        Ok(out)
                     }
                 }
             }
@@ -4375,19 +4760,7 @@ impl<'a> Parser<'a> {
                     .as_str(&ctx)?
                     .trim()
                     .to_string();
-                let text = if src.starts_with('{') {
-                    src.clone()
-                } else if let Some(t) = sculta_core::shader::presets::source(&src) {
-                    t.to_string()
-                } else if src.to_ascii_lowercase().ends_with(".json") || self.scene.read_text_asset(&src).is_ok() {
-                    self.scene.read_text_asset(&src).map_err(|e| format!("{ctx}: {e}"))?
-                } else {
-                    return Err(format!(
-                        "{ctx}: unknown shader '{src}' (presets: {}; or give a .json graph file or inline JSON)",
-                        sculta_core::shader::presets::names().join(", ")
-                    ));
-                };
-                let label = if src.starts_with('{') { String::new() } else { format!("{src}: ") };
+                let (text, label) = self.shader_source_text(&src, &ctx)?;
                 let seed = match kw.get("seed") {
                     Some(v) => {
                         let seed = v.as_num(&ctx)?;
@@ -4674,6 +5047,7 @@ pub(crate) fn eval_pipe_inner(scene: &mut Scene, src: &str) -> Result<(), crate:
         macros: HashMap::new(),
         last_stmt_bare_selector: None,
         current_target: None,
+        pending_live: None,
         pending_group: None,
         bool_read_depth: 0,
         consumed_reads: Vec::new(),

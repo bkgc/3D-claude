@@ -1,0 +1,7 @@
+# Panel perforado: una placa curvada y luego perforada con boolean("difference"), y una gema
+# hecha con boolean("intersect").
+# sculta eval --scene examples/modifiers/pierced_panel.sculta -o pierced_panel.blend
+panel = box(3, 0.1, 1.6) | deform("bend", axis="x", angle=50)
+      | boolean("difference", cyl(0.12, 2, axis=y, segs=24), at=[(-1, 0, 0.6), (-0.5, 0, 0.6), (0, 0, 0.6), (0.5, 0, 0.6), (1, 0, 0.6)])
+      | shader("rusty_metal", size=256)
+gem   = box(0.6, 0.6, 0.6) | boolean("intersect", sphere(0.4)) | move(0, -0.8, 0.6) | shader("lava", size=128)

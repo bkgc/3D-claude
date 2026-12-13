@@ -893,6 +893,20 @@ impl Scene {
             .map_err(SceneError::OpFailed)
     }
 
+    /// The live modifier stacks of the parts that have one, for the `.blend` export, with each
+    /// part's base mesh placed relative to the pivot its node is exported at.
+    pub fn blend_live_parts(&self) -> Vec<serde_json::Value> {
+        let mpu = self.unit.meters_per_unit();
+        self.parts
+            .iter()
+            .filter_map(|(name, entry)| {
+                let stack = entry.mesh.live_stack()?;
+                let (_, pivot) = crate::export_opts::prepare_part(&entry.mesh, &self.export_settings);
+                Some(crate::modifiers::blend_live_json(name, stack, pivot, mpu))
+            })
+            .collect()
+    }
+
     /// Export ALL named scene parts and lightweight instances as a hierarchical glTF 2.0 `.glb`
     /// with automatic O(V) structural/geometric deduplication.
     pub fn export_scene_glb_bytes(&self, yup: bool) -> Result<Vec<u8>, SceneError> {
@@ -957,10 +971,10 @@ impl Scene {
             .iter()
             .zip(&prepared)
             .map(|((name, entry), (prep_mesh, _))| {
-                (
-                    name.as_str(),
-                    self.node_extras(prep_mesh, &entry.inv, opts.yup),
-                )
+                let mut extras = self.node_extras(prep_mesh, &entry.inv, opts.yup);
+                // The part's own name, which a node in a same-named group can't keep in Blender.
+                extras["sculta"]["part"] = serde_json::json!(name);
+                (name.as_str(), extras)
             })
             .collect();
         let mpu = self.unit.meters_per_unit();
@@ -1126,7 +1140,8 @@ impl Scene {
         match ext.as_str() {
             "blend" => {
                 let bytes = self.export_scene_glb_bytes(true)?;
-                crate::export::write_blend_from_glb_bytes(&bytes, path)
+                let live = self.blend_live_parts();
+                crate::export::write_blend_from_glb_bytes_live(&bytes, path, &live)
                     .map_err(SceneError::OpFailed)?;
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
@@ -1360,6 +1375,16 @@ impl Scene {
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
+    }
+
+    /// The last op id handed out by [`Scene::next_op`].
+    pub fn op_counter(&self) -> u32 {
+        self.op_counter
+    }
+
+    /// Rewind or advance the op id counter (used to replay an op without using up ids).
+    pub fn set_op_counter(&mut self, counter: u32) {
+        self.op_counter = counter;
     }
 
     pub fn next_op(&mut self) -> u32 {

@@ -2969,6 +2969,17 @@ fn glb_animation_seconds(glb: &[u8]) -> Option<f64> {
 /// `/Applications/Blender.app/Contents/MacOS/Blender`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), String> {
+    write_blend_from_glb_bytes_live(glb_bytes, out, &[])
+}
+
+/// [`write_blend_from_glb_bytes`], then rebuild the parts' live modifier stacks (one
+/// [`crate::modifiers::blend_live_json`] value per part) as Blender modifiers.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_blend_from_glb_bytes_live(
+    glb_bytes: &[u8],
+    out: &Path,
+    live: &[serde_json::Value],
+) -> Result<(), String> {
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -3023,6 +3034,26 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
         _py_guard = Some(TempFile(tmp_py));
     }
 
+    // Live modifiers go on after the shader rebuild, so the new meshes find the node materials.
+    let mut live_py = String::new();
+    let mut _live_guards = Vec::new();
+    if !live.is_empty() {
+        let tmp_json = tmp_glb.with_extension("live.json");
+        let tmp_py = tmp_glb.with_extension("live.py");
+        let json = serde_json::to_vec(live).map_err(|e| format!("live modifiers: {e}"))?;
+        std::fs::write(&tmp_json, json).map_err(|e| format!("write temp file {}: {e}", tmp_json.display()))?;
+        _live_guards.push(TempFile(tmp_json.clone()));
+        std::fs::write(&tmp_py, crate::modifiers::BLENDER_LIVE_SCRIPT)
+            .map_err(|e| format!("write temp script {}: {e}", tmp_py.display()))?;
+        _live_guards.push(TempFile(tmp_py.clone()));
+        live_py = format!(
+            "src = open({p:?}, encoding='utf-8').read(); ns = {{'__name__': 'sculta_live'}}; \
+             exec(compile(src, 'sculta_live.py', 'exec'), ns); ns['build']({j:?}); ",
+            p = tmp_py.to_string_lossy(),
+            j = tmp_json.to_string_lossy()
+        );
+    }
+
     // Animated scenes play from frame 0, and the last frame stops one short of the first pose
     // again so a cycle loops without a repeated frame.
     let anim = glb_animation_seconds(glb_bytes)
@@ -3035,7 +3066,7 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
         .unwrap_or_default();
     let py = format!(
         "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); \
-         bpy.ops.import_scene.gltf(filepath={:?}); {rebuild}{anim}\
+         bpy.ops.import_scene.gltf(filepath={:?}); {rebuild}{live_py}{anim}\
          bpy.ops.wm.save_as_mainfile(filepath={:?})",
         tmp_glb.to_string_lossy(),
         abs_out.to_string_lossy()
