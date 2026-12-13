@@ -81,6 +81,7 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 | Transforms and placement | `move(x, y, z)`, `rot(rx, ry, rz)`, `scale(sx, sy, sz)`, `align(x\|y\|z, min\|center\|max, val)`, `on(base, gap=0)`, `align_z0(z)` |
 | Materials | `mat(name, color=(r, g, b[, a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r, g, b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)`, `color(r, g, b[, a], alpha=)` (display sRGB converted to linear RGB in glTF `.glb` export) |
 | Procedural textures | `shader("preset" \| "graph.json" \| '{json}', size=min(graph,2048), tile=1 m, faces=, name=, seed=, bump=)` bakes a [procedural shader](../how-to/procedural-shaders.md) and assigns it as a textured glTF material (base colour, metallic-roughness, normal, emissive, plus transmission, IOR, volume, clearcoat, sheen, specular and alpha blend/clip when the graph's `output` asks for them). The graph is kept in the material's `extras.sculta_shader` so `.blend` export and `sculta shader --blender-rebuild` rebuild it as editable Blender nodes. Faces without UVs get a box projection where one texture repeat covers `tile` model units; existing UVs are kept |
+| Animation | `animate("target", preset="spin\|bob\|swing\|pulse", axis=, duration=, amount=)` or `animate("target", times=[...], move=[...], rot=[...], scale=[...], interp="linear\|step\|ease", clip="Animation")` keys a part, instance set or group path; `clear=true` removes its tracks. Scene exports (`--scene`) write glTF animations and `.blend` exports set the frame range. See [animation](../how-to/animation.md) |
 | Export pivots & smoothing | `pivot("origin"\|"center"\|"base")` and `smooth(50)` / `flat()` as bare statements set scene export defaults (parts are auto-smoothed at 35 degrees otherwise); `part \| pivot("base")` or `part \| pivot((x, y, z))` sets one part's glTF node origin |
 | Queries, state, and units | `clearance(a, b)`, `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
 
@@ -119,7 +120,7 @@ A framed import with a conflicting frame on the same path fails.
 
 Use distinct group paths of named, mesh-free parents with rigid TRS or matrix transforms.
 Anonymous parents, names containing slashes, scaled, mirrored or sheared groups and GPU-instanced inputs are unsupported with `frames=true`.
-Mesh origins and animation are not preserved.
+Mesh origins and animation are not preserved on import; `animate(...)` adds new animation on export.
 
 ## Semantic selectors
 

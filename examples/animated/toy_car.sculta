@@ -1,0 +1,35 @@
+# Auto de juguete: ruedas que giran, carrocería que rebota y una antena que se balancea.
+# sculta eval --scene examples/animated/toy_car.sculta -o toy_car.blend
+road   = box(2.4, 6, 0.06, z0=-0.06) | shader("stone_tiles", size=512, tile=0.8, seed=3)
+body   = box(1.1, 2.0, 0.42, z0=0.28) | bevel(all, 0.08, segs=2) | shader("car_paint", size=256)
+cabin  = box(0.9, 1.0, 0.38, at=(0, 0.1, 0.89)) | bevel(top_rim, 0.1, segs=2) | shader("tinted_glass", size=256)
+roof   = box(0.94, 0.9, 0.06, at=(0, 0.1, 1.09)) | shader("car_paint", size=256, seed=2)
+lights = cyl(0.08, 0.04, axis=y, segs=16, at=[(-0.38, -1.01, 0.5), (0.38, -1.01, 0.5)]) | shader("chrome", size=128)
+antenna = cyl(0.012, 0.55, segs=8, at=(0.38, 0.75, 1.15)) | add(sphere(0.04, segs=12, at=(0.38, 0.75, 1.43))) | shader("brushed_steel", size=128)
+group("car/body", ["body", "cabin", "roof", "lights"], pivot="base")
+group("car/body/antenna", ["antenna"], pivot=(0.38, 0.75, 0.9))
+
+# Ruedas: cada una es un grupo con el pivote en su centro, para que gire en su sitio.
+def wheel(px, py) = cyl(0.26, 0.18, axis="x", segs=32, at=(px, py, 0.26)) | shader("rubber", size=256)
+def hubcap(px, py) = cyl(0.13, 0.2, axis="x", segs=16, at=(px, py, 0.26)) | shader("chrome", size=128)
+wheel_fl = wheel(-0.56, -0.65)
+wheel_fr = wheel(0.56, -0.65)
+wheel_bl = wheel(-0.56, 0.65)
+wheel_br = wheel(0.56, 0.65)
+hub_fl = hubcap(-0.56, -0.65)
+hub_fr = hubcap(0.56, -0.65)
+hub_bl = hubcap(-0.56, 0.65)
+hub_br = hubcap(0.56, 0.65)
+group("car/wheel_fl", ["wheel_fl", "hub_fl"], pivot=(-0.56, -0.65, 0.26))
+group("car/wheel_fr", ["wheel_fr", "hub_fr"], pivot=(0.56, -0.65, 0.26))
+group("car/wheel_bl", ["wheel_bl", "hub_bl"], pivot=(-0.56, 0.65, 0.26))
+group("car/wheel_br", ["wheel_br", "hub_br"], pivot=(0.56, 0.65, 0.26))
+
+animate("car/wheel_fl", preset="spin", axis=x, duration=1, amount=-1)
+animate("car/wheel_fr", preset="spin", axis=x, duration=1, amount=-1)
+animate("car/wheel_bl", preset="spin", axis=x, duration=1, amount=-1)
+animate("car/wheel_br", preset="spin", axis=x, duration=1, amount=-1)
+animate("car/body", preset="bob", amount=0.03, duration=0.5)
+animate("car/body/antenna", preset="swing", axis=x, amount=12, duration=1)
+# La pista corre hacia atrás y vuelve, como una cinta: el auto parece avanzar.
+animate("road", times=[0, 2], move=[(0, 0, 0), (0, 0.8, 0)])

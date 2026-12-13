@@ -1,0 +1,19 @@
+# Santuario del cristal: un cristal de lava flota sobre un pedestal de mármol
+# mientras dos anillos de cobre giran a su alrededor.
+# sculta eval --scene examples/animated/crystal_shrine.sculta -o crystal_shrine.blend
+base    = revolve([(1.6, 0), (1.6, 0.2), (1.2, 0.3), (0.7, 0.4), (0.55, 1.2), (0.8, 1.35), (0.8, 1.45), (0, 1.45)], segs=48) | shader("marble", size=512, tile=1)
+pillars = cyl(0.12, 2.6, segs=16, z0=0.2) | move(1.3, 0, 0) | radial(4) | shader("stone_tiles", size=512, tile=0.5)
+caps    = box(0.36, 0.36, 0.12, at=(1.3, 0, 2.86)) | radial(4) | shader("marble", size=256, seed=4)
+ground  = cyl(2.4, 0.1, segs=48, z0=-0.1) | shader("rock", size=512, tile=1.5)
+
+# Cristal: dos conos unidos por la base.
+crystal = cone(0.3, 0, 0.6, segs=6, z0=2.2) | add(cone(0, 0.3, 0.4, segs=6, z0=1.8)) | shader("lava", size=512, tile=0.5) | pivot("center")
+ring_a  = torus(0.6, 0.03, segs=48, rings=12) | rot(70, 0, 0) | move(0, 0, 2.2) | shader("copper", size=256)
+ring_b  = torus(0.75, 0.03, segs=48, rings=12) | rot(0, 65, 0) | move(0, 0, 2.2) | shader("copper", size=256, seed=9)
+group("shrine/ring_a", ["ring_a"], pivot=(0, 0, 2.2))
+group("shrine/ring_b", ["ring_b"], pivot=(0, 0, 2.2))
+
+animate("crystal", preset="bob", amount=0.15, duration=3)
+animate("crystal", preset="spin", duration=3)
+animate("shrine/ring_a", preset="spin", axis=z, duration=6)
+animate("shrine/ring_b", preset="spin", axis=z, duration=6, amount=-1)

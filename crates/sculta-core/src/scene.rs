@@ -156,6 +156,7 @@ struct SceneSnapshot {
     op_counter: u32,
     unit: Unit,
     export_settings: ExportSettings,
+    animations: Vec<crate::animation::AnimTrack>,
     /// Monotonic checkpoint save order (0 for undo/tx snapshots; >0 for saved checkpoints).
     saved_seq: u64,
 }
@@ -201,6 +202,8 @@ pub struct Scene {
     consumed_operands: BTreeSet<String>,
     /// Live part names in assignment order, newest last.
     part_order: Vec<String>,
+    /// Keyframe tracks written as glTF animations by scene exports.
+    animations: Vec<crate::animation::AnimTrack>,
     history: Box<SceneHistory>,
     op_counter: u32,
     revision: u64,
@@ -252,6 +255,7 @@ impl Scene {
             scalars: BTreeMap::new(),
             consumed_operands: BTreeSet::new(),
             part_order: Vec::new(),
+            animations: Vec::new(),
             history: Box::new(SceneHistory::default()),
             op_counter: 0,
             revision: 0,
@@ -972,6 +976,9 @@ impl Scene {
             })
             .collect();
         crate::export_opts::add_glb_provenance_with_decals(&glb, self.unit, &extras, &asset_decals)
+            .and_then(|bytes| {
+                crate::animation::add_glb_animations(&bytes, &self.animations, opts.yup, mpu)
+            })
             .and_then(|bytes| self.mark_approximate_glb(bytes))
             .map_err(SceneError::OpFailed)
     }
@@ -1188,6 +1195,7 @@ impl Scene {
             op_counter: self.op_counter,
             unit: self.unit,
             export_settings: self.export_settings,
+            animations: self.animations.clone(),
             saved_seq: 0,
         }
     }
@@ -1205,6 +1213,7 @@ impl Scene {
         self.op_counter = snap.op_counter;
         self.unit = snap.unit;
         self.export_settings = snap.export_settings;
+        self.animations = snap.animations;
     }
 
     /// Execute `f` inside an isolated transaction: commits on `Ok`, rolls back completely on `Err`.
@@ -1611,6 +1620,7 @@ impl Scene {
             if removed_part {
                 self.part_order.retain(|part| part != name);
             }
+            self.animations.retain(|t| t.target != name);
             self.revision += 1;
             Ok(())
         } else {
@@ -1744,6 +1754,96 @@ impl Scene {
         }
         self.revision += 1;
         Ok(())
+    }
+
+    /// True when `target` names a part, an instance set or a group path that holds something.
+    pub fn is_animation_target(&self, target: &str) -> bool {
+        let path = Self::group_path(target);
+        if path.is_empty() {
+            return false;
+        }
+        if self.parts.contains_key(&path) || self.instances.contains_key(&path) {
+            return true;
+        }
+        let in_group = |g: &str| g == path || g.starts_with(&format!("{path}/"));
+        self.part_groups.values().any(|g| in_group(g))
+            || self.instances.values().flatten().any(|i| i.group.as_deref().is_some_and(in_group))
+    }
+
+    /// Group paths that hold at least one part or instance, for messages.
+    pub fn group_paths(&self) -> Vec<String> {
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        let groups = self
+            .part_groups
+            .values()
+            .map(String::as_str)
+            .chain(self.instances.values().flatten().filter_map(|i| i.group.as_deref()));
+        for g in groups {
+            let mut cur = String::new();
+            for seg in g.split('/') {
+                if !cur.is_empty() {
+                    cur.push('/');
+                }
+                cur.push_str(seg);
+                out.insert(cur.clone());
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// Add a keyframe track, replacing any track for the same clip, target and property.
+    pub fn set_animation(&mut self, mut track: crate::animation::AnimTrack) -> Result<(), SceneError> {
+        track.target = Self::group_path(&track.target);
+        track.validate().map_err(SceneError::OpFailed)?;
+        if !self.is_animation_target(&track.target) {
+            let groups = self.group_paths();
+            return Err(SceneError::OpFailed(format!(
+                "'{}' is not a part, instance set or group (parts: {}{})",
+                track.target,
+                self.part_list_str(),
+                if groups.is_empty() { String::new() } else { format!("; groups: {}", groups.join(", ")) }
+            )));
+        }
+        self.animations
+            .retain(|t| !(t.clip == track.clip && t.target == track.target && t.path == track.path));
+        self.animations.push(track);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// True when a target would turn about the world origin: a part with no pivot of its own
+    /// under the default scene pivot, or a group with no pivot or imported frame.
+    pub fn animation_origin_is_world(&self, target: &str) -> bool {
+        let path = Self::group_path(target);
+        if let Some(entry) = self.parts.get(&path) {
+            return entry.mesh.pivot.is_none() && self.export_settings.pivot == Pivot::Origin;
+        }
+        if self.instances.contains_key(&path) {
+            return false;
+        }
+        !self.group_pivots.contains_key(&path) && !self.group_frames.contains_key(&path)
+    }
+
+    /// Keyframe tracks in the order they were added.
+    pub fn animations(&self) -> &[crate::animation::AnimTrack] {
+        &self.animations
+    }
+
+    /// Remove every track, or only those of one target.
+    pub fn clear_animations(&mut self, target: Option<&str>) -> usize {
+        let before = self.animations.len();
+        match target {
+            Some(t) => {
+                let t = Self::group_path(t);
+                self.animations.retain(|a| a.target != t);
+            }
+            None => self.animations.clear(),
+        }
+        let removed = before - self.animations.len();
+        if removed > 0 {
+            self.revision += 1;
+        }
+        removed
     }
 
     /// Look up the hierarchical group path assigned to a named part, if any.
