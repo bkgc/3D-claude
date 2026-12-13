@@ -197,3 +197,164 @@ fn threaded_bake_matches_point_samples() {
         }
     }
 }
+
+#[test]
+fn material_props_parse_and_reach_the_material() {
+    let sh = Shader::parse(
+        r##"{ "nodes": {}, "output": { "base_color": "#ffffff", "transmission": 1, "ior": 1.33,
+              "clearcoat": 0.8, "clearcoat_roughness": 0.1, "sheen_color": "#808080",
+              "sheen_roughness": 0.4, "specular": 0.5, "thickness": 0.02,
+              "attenuation_color": "#4fae6b", "attenuation_distance": 0.3,
+              "alpha_mode": "clip", "alpha_cutoff": 0.4, "double_sided": true } }"##,
+    )
+    .expect("props graph");
+    let p = sh.props;
+    assert!(close(p.transmission, 1.0, 1e-6) && close(p.ior, 1.33, 1e-6));
+    assert!(close(p.clearcoat, 0.8, 1e-6) && close(p.clearcoat_roughness, 0.1, 1e-6));
+    assert!(close(p.sheen_color[0], 128.0 / 255.0, 1e-3), "sheen colour stays display sRGB: {:?}", p.sheen_color);
+    assert!(close(p.specular, 0.5, 1e-6) && close(p.thickness, 0.02, 1e-6));
+    assert!(close(p.attenuation_distance, 0.3, 1e-6));
+    assert_eq!(p.alpha_mode, crate::AlphaMode::Mask(0.4));
+    assert!(p.double_sided);
+
+    let mat = apply::material_from_baked(&sh.bake_size(8), "glassy");
+    assert!(close(mat.transmission, 1.0, 1e-6) && close(mat.clearcoat, 0.8, 1e-6));
+    assert_eq!(mat.alpha_mode, crate::AlphaMode::Mask(0.4));
+    assert!(mat.base_color_tex.is_none(), "a flat base colour needs no texture");
+    assert!(close(mat.color[0], 1.0, 1e-3));
+}
+
+#[test]
+fn material_prop_errors_are_readable() {
+    for (graph, want) in [
+        (r#"{"nodes":{},"output":{"ior":0.5}}"#, "ior"),
+        (r#"{"nodes":{},"output":{"transmission":2}}"#, "transmission"),
+        (r#"{"nodes":{},"output":{"alpha_mode":"cutout"}}"#, "alpha_mode"),
+        (r#"{"nodes":{},"output":{"sheen":1}}"#, "sheen_color"),
+    ] {
+        let e = Shader::parse(graph).expect_err(graph);
+        assert!(e.contains(want), "{graph}: {e}");
+    }
+}
+
+#[test]
+fn overrides_are_written_into_the_graph() {
+    let src = presets::source("wood").expect("wood");
+    let (sh, json) = Shader::parse_with_overrides(src, Some(9), Some(0.7)).expect("wood");
+    assert_eq!(sh.seed, 9);
+    let v: serde_json::Value = serde_json::from_str(&json).expect("graph json");
+    assert_eq!(v["seed"], 9);
+    assert!(close(v["output"]["bump_strength"].as_f64().unwrap_or(0.0) as f32, 0.7, 1e-6));
+    // The returned graph is itself valid and compiles to the same shader.
+    let again = Shader::parse(&json).expect("round trip");
+    assert_eq!(again.seed, 9);
+}
+
+/// The Blender script maps every Sculta node input to a Blender socket; keep the two in sync.
+#[test]
+fn blender_script_covers_every_node_input() {
+    let py = include_str!("blender_nodes.py");
+    let block = |start: &str| -> &str {
+        let i = py.find(start).unwrap_or_else(|| panic!("{start} missing"));
+        let rest = &py[i..];
+        &rest[..rest.find("\n}\n").expect("block end")]
+    };
+    let inputs = block("INPUT_SOCKETS = {");
+    let outputs = block("OUTPUT_SOCKETS = {");
+    let types = block("BL_TYPES = {");
+    for ty in nodes::TYPE_NAMES {
+        let spec = nodes::spec(ty).expect("spec");
+        assert!(types.contains(&format!("\"{ty}\": \"ShaderNode")), "BL_TYPES lacks {ty}");
+        let entry = |block: &str| -> String {
+            let k = format!("\"{ty}\": {{");
+            let i = block.find(&k).unwrap_or_else(|| panic!("no entry for {ty}"));
+            let rest = &block[i + k.len()..];
+            rest[..rest.find('}').expect("entry end")].to_string()
+        };
+        if *ty != "texcoord" {
+            let ins = entry(inputs);
+            for (name, _, _) in spec.inputs {
+                let skip = matches!(*ty, "value" | "rgb") || (*ty == "brick" && *name == "offset");
+                assert!(skip || ins.contains(&format!("\"{name}\":")), "{ty}.{name} has no Blender socket");
+            }
+        }
+        let outs = entry(outputs);
+        for (name, _) in spec.outputs {
+            assert!(outs.contains(&format!("\"{name}\":")), "{ty} output {name} has no Blender socket");
+        }
+    }
+}
+
+#[test]
+fn blender_scripts_are_filled_in() {
+    let rebuild = blender::rebuild_script();
+    assert!(!rebuild.contains("__SCULTA_"), "placeholder left in the rebuild script");
+    assert!(rebuild.contains("GRAPH = None"));
+    let defaults = rebuild.lines().find(|l| l.starts_with("NODE_DEFAULTS = json.loads(")).expect("defaults line");
+    let lit = defaults.trim_start_matches("NODE_DEFAULTS = json.loads(").trim_end_matches(')');
+    let text: String = serde_json::from_str(lit).expect("python string literal is JSON");
+    let v: serde_json::Value = serde_json::from_str(&text).expect("defaults JSON");
+    for ty in nodes::TYPE_NAMES {
+        assert!(v[ty]["inputs"].is_array(), "{ty} missing from the node defaults");
+    }
+    assert_eq!(v["noise"]["inputs"][1], serde_json::json!(["scale", "float", [5.0, 5.0, 5.0, 1.0]]));
+
+    let src = presets::source("lava").expect("lava");
+    let one = blender::material_script(src, 2.0).expect("lava script");
+    assert!(!one.contains("__SCULTA_") && one.contains("GRAPH = json.loads(") && one.contains("TILE = 2.0"));
+    assert!(blender::material_script("{\"nodes\": 3}", 1.0).is_err(), "invalid graphs are refused");
+}
+
+/// Builds every preset in a real Blender when `SCULTA_BPY_PYTHON` names a Python with `bpy`
+/// (or `BLENDER_BIN` names Blender). Skipped otherwise.
+#[test]
+fn blender_builds_every_preset_when_available() {
+    use std::process::Command;
+    let (prog, pre): (String, Vec<&str>) = if let Ok(py) = std::env::var("SCULTA_BPY_PYTHON") {
+        (py, vec!["-I"])
+    } else if let Ok(b) = std::env::var("BLENDER_BIN") {
+        (b, vec!["--background", "--factory-startup", "--python-exit-code", "1", "--python"])
+    } else {
+        eprintln!("skipped: set SCULTA_BPY_PYTHON or BLENDER_BIN to run");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("sculta-bpy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let mut names = Vec::new();
+    for name in presets::names() {
+        let py = blender::material_script(presets::source(name).expect("preset"), 1.0).expect("script");
+        std::fs::write(dir.join(format!("{name}.py")), py).expect("write script");
+        names.push(name);
+    }
+    let check = dir.join("check.py");
+    std::fs::write(
+        &check,
+        format!(
+            r#"import bpy, runpy, sys
+names = {names:?}
+for n in names:
+    runpy.run_path({dir:?} + "/" + n + ".py", run_name="__main__")
+bad = []
+for n in names:
+    m = bpy.data.materials.get(n)
+    if m is None or "sculta_shader" not in m:
+        bad.append(n + ": missing")
+        continue
+    t = m.node_tree
+    if any(not l.is_valid for l in t.links):
+        bad.append(n + ": invalid link")
+    if not any(n2.type == "BSDF_PRINCIPLED" for n2 in t.nodes):
+        bad.append(n + ": no principled")
+print("SCULTA_BAD", bad)
+sys.exit(1 if bad else 0)
+"#,
+            dir = dir.to_string_lossy()
+        ),
+    )
+    .expect("write check");
+    let out = Command::new(&prog).args(&pre).arg(&check).output().expect("run Blender");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("SCULTA_BAD []"), "{stdout}");
+}

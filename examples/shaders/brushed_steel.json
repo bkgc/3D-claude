@@ -1,0 +1,11 @@
+{
+  "name": "brushed_steel",
+  "nodes": {
+    "stretch": { "type": "mapping", "scale": [1, 80, 1] },
+    "lines":   { "type": "noise", "vector": "@stretch", "scale": 6, "detail": 4 },
+    "r":       { "type": "map_range", "value": "@lines", "to_min": 0.22, "to_max": 0.38 },
+    "col":     { "type": "color_ramp", "fac": "@lines", "stops": [[0.3, "#a9adb1"], [0.7, "#d1d4d6"]] }
+  },
+  "output": { "base_color": "@col", "metallic": 1.0, "roughness": "@r",
+              "height": "@lines", "bump_strength": 0.15 }
+}

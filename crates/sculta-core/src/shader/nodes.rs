@@ -1150,3 +1150,33 @@ pub(crate) fn reference() -> String {
     }
     s
 }
+
+/// Every node type's inputs as `{type: {"inputs": [[name, kind, default], ...]}}`, where kind is
+/// float|color|vector and default is "uv" or four linear numbers. The Blender script reads it so
+/// unconnected sockets get Sculta's defaults.
+pub(crate) fn defaults_json() -> Value {
+    let mut all = Map::new();
+    for ty in TYPE_NAMES {
+        let Some(s) = spec(ty) else { continue };
+        let inputs: Vec<Value> = s
+            .inputs
+            .iter()
+            .map(|(name, sock, def)| {
+                let kind = match sock {
+                    Sock::Float => "float",
+                    Sock::Color => "color",
+                    Sock::Vector => "vector",
+                };
+                let d = match def {
+                    Default::Uv => Value::from("uv"),
+                    Default::Val(v) => Value::from(v.iter().map(|x| f64::from(*x)).collect::<Vec<f64>>()),
+                };
+                Value::from(vec![Value::from(*name), Value::from(kind), d])
+            })
+            .collect();
+        let mut o = Map::new();
+        o.insert("inputs".into(), Value::from(inputs));
+        all.insert((*ty).to_string(), Value::Object(o));
+    }
+    Value::Object(all)
+}

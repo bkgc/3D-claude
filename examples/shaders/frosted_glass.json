@@ -1,0 +1,9 @@
+{
+  "name": "frosted_glass",
+  "nodes": {
+    "n": { "type": "noise", "scale": 30, "detail": 4 },
+    "r": { "type": "map_range", "value": "@n", "to_min": 0.3, "to_max": 0.45 }
+  },
+  "output": { "base_color": "#f4f7f8", "roughness": "@r", "transmission": 1.0, "ior": 1.5,
+              "height": "@n", "bump_strength": 0.2 }
+}

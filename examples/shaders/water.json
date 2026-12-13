@@ -1,0 +1,11 @@
+{
+  "name": "water",
+  "nodes": {
+    "big":   { "type": "noise", "scale": 3, "detail": 3, "roughness": 0.5 },
+    "small": { "type": "noise", "scale": 12, "detail": 2 },
+    "h":     { "type": "math", "op": "multiply_add", "a": "@small", "b": 0.3, "c": "@big" }
+  },
+  "output": { "base_color": "#e6f4fb", "roughness": 0.02, "transmission": 1.0, "ior": 1.333,
+              "height": "@h", "bump_strength": 1.2, "thickness": 0.5,
+              "attenuation_color": "#7fc4dc", "attenuation_distance": 2.0 }
+}

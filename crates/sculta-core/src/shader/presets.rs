@@ -151,6 +151,196 @@ const PRESETS: &[(&str, &str, &str)] = &[
 }"##,
     ),
     (
+        "glass",
+        "clear window glass (transmission)",
+        r##"{
+  "name": "glass",
+  "output": { "base_color": "#ffffff", "roughness": 0.0, "transmission": 1.0, "ior": 1.5 }
+}"##,
+    ),
+    (
+        "frosted_glass",
+        "frosted glass that blurs what is behind it",
+        r##"{
+  "name": "frosted_glass",
+  "nodes": {
+    "n": { "type": "noise", "scale": 30, "detail": 4 },
+    "r": { "type": "map_range", "value": "@n", "to_min": 0.3, "to_max": 0.45 }
+  },
+  "output": { "base_color": "#f4f7f8", "roughness": "@r", "transmission": 1.0, "ior": 1.5,
+              "height": "@n", "bump_strength": 0.2 }
+}"##,
+    ),
+    (
+        "tinted_glass",
+        "green bottle glass that darkens with thickness",
+        r##"{
+  "name": "tinted_glass",
+  "output": { "base_color": "#d9f2df", "roughness": 0.02, "transmission": 1.0, "ior": 1.52,
+              "thickness": 0.01, "attenuation_color": "#4fae6b", "attenuation_distance": 0.03 }
+}"##,
+    ),
+    (
+        "water",
+        "clear water with small ripples",
+        r##"{
+  "name": "water",
+  "nodes": {
+    "big":   { "type": "noise", "scale": 3, "detail": 3, "roughness": 0.5 },
+    "small": { "type": "noise", "scale": 12, "detail": 2 },
+    "h":     { "type": "math", "op": "multiply_add", "a": "@small", "b": 0.3, "c": "@big" }
+  },
+  "output": { "base_color": "#e6f4fb", "roughness": 0.02, "transmission": 1.0, "ior": 1.333,
+              "height": "@h", "bump_strength": 1.2, "thickness": 0.5,
+              "attenuation_color": "#7fc4dc", "attenuation_distance": 2.0 }
+}"##,
+    ),
+    (
+        "plastic",
+        "glossy red plastic",
+        r##"{
+  "name": "plastic",
+  "nodes": {
+    "n": { "type": "noise", "scale": 20, "detail": 3 },
+    "r": { "type": "map_range", "value": "@n", "to_min": 0.22, "to_max": 0.3 }
+  },
+  "output": { "base_color": "#c42a2a", "roughness": "@r" }
+}"##,
+    ),
+    (
+        "rubber",
+        "matte black rubber",
+        r##"{
+  "name": "rubber",
+  "nodes": { "n": { "type": "noise", "scale": 60, "detail": 2 } },
+  "output": { "base_color": "#1c1c1c", "roughness": 0.85, "specular": 0.3,
+              "height": "@n", "bump_strength": 0.3 }
+}"##,
+    ),
+    (
+        "car_paint",
+        "metallic red car paint with clear coat",
+        r##"{
+  "name": "car_paint",
+  "nodes": {
+    "flake": { "type": "white_noise" },
+    "m":     { "type": "map_range", "value": "@flake", "to_min": 0.5, "to_max": 0.9 },
+    "r":     { "type": "map_range", "value": "@flake", "to_min": 0.25, "to_max": 0.45 },
+    "tone":  { "type": "noise", "scale": 2, "detail": 2 },
+    "col":   { "type": "color_ramp", "fac": "@tone", "stops": [[0.3, "#7a0d12"], [0.7, "#9c1419"]] }
+  },
+  "output": { "base_color": "@col", "metallic": "@m", "roughness": "@r",
+              "clearcoat": 1.0, "clearcoat_roughness": 0.03 }
+}"##,
+    ),
+    (
+        "gold",
+        "polished gold",
+        r##"{
+  "name": "gold",
+  "nodes": {
+    "n": { "type": "noise", "scale": 8, "detail": 5 },
+    "r": { "type": "map_range", "value": "@n", "to_min": 0.12, "to_max": 0.25 }
+  },
+  "output": { "base_color": "#f7cd5d", "metallic": 1.0, "roughness": "@r" }
+}"##,
+    ),
+    (
+        "copper",
+        "copper with darker tarnish",
+        r##"{
+  "name": "copper",
+  "nodes": {
+    "n":   { "type": "noise", "scale": 5, "detail": 6, "roughness": 0.6 },
+    "col": { "type": "color_ramp", "fac": "@n", "stops": [[0.35, "#9c5a3c"], [0.6, "#f2b08f"]] },
+    "r":   { "type": "map_range", "value": "@n", "to_min": 0.5, "to_max": 0.25 }
+  },
+  "output": { "base_color": "@col", "metallic": 1.0, "roughness": "@r" }
+}"##,
+    ),
+    (
+        "brushed_steel",
+        "brushed stainless steel",
+        r##"{
+  "name": "brushed_steel",
+  "nodes": {
+    "stretch": { "type": "mapping", "scale": [1, 80, 1] },
+    "lines":   { "type": "noise", "vector": "@stretch", "scale": 6, "detail": 4 },
+    "r":       { "type": "map_range", "value": "@lines", "to_min": 0.22, "to_max": 0.38 },
+    "col":     { "type": "color_ramp", "fac": "@lines", "stops": [[0.3, "#a9adb1"], [0.7, "#d1d4d6"]] }
+  },
+  "output": { "base_color": "@col", "metallic": 1.0, "roughness": "@r",
+              "height": "@lines", "bump_strength": 0.15 }
+}"##,
+    ),
+    (
+        "chrome",
+        "mirror chrome",
+        r##"{
+  "name": "chrome",
+  "output": { "base_color": "#f2f2f2", "metallic": 1.0, "roughness": 0.03 }
+}"##,
+    ),
+    (
+        "velvet",
+        "deep red velvet with a soft sheen",
+        r##"{
+  "name": "velvet",
+  "nodes": {
+    "n":   { "type": "noise", "scale": 6, "detail": 4 },
+    "col": { "type": "color_ramp", "fac": "@n", "stops": [[0.3, "#3d0a1f"], [0.7, "#5e1430"]] }
+  },
+  "output": { "base_color": "@col", "roughness": 0.9, "specular": 0.2,
+              "sheen_color": "#ff8fb0", "sheen_roughness": 0.3 }
+}"##,
+    ),
+    (
+        "fabric",
+        "woven denim-like cloth",
+        r##"{
+  "name": "fabric",
+  "nodes": {
+    "warp":  { "type": "wave", "scale": 40, "direction": "x", "profile": "sine" },
+    "weft":  { "type": "wave", "scale": 40, "direction": "y", "profile": "sine" },
+    "weave": { "type": "math", "op": "maximum", "a": "@warp", "b": "@weft" },
+    "fuzz":  { "type": "noise", "scale": 25, "detail": 5 },
+    "f":     { "type": "math", "op": "multiply_add", "a": "@fuzz", "b": 0.3, "c": "@weave" },
+    "col":   { "type": "color_ramp", "fac": "@f", "stops": [[0.4, "#1f3557"], [1.1, "#5b7aa6"]] }
+  },
+  "output": { "base_color": "@col", "roughness": 0.85, "specular": 0.3,
+              "sheen_color": "#9db4d6", "sheen_roughness": 0.5,
+              "height": "@weave", "bump_strength": 0.6 }
+}"##,
+    ),
+    (
+        "ceramic",
+        "glazed white ceramic",
+        r##"{
+  "name": "ceramic",
+  "nodes": {
+    "n":   { "type": "noise", "scale": 4, "detail": 3 },
+    "col": { "type": "color_ramp", "fac": "@n", "stops": [[0.3, "#ece7dc"], [0.7, "#f7f4ee"]] }
+  },
+  "output": { "base_color": "@col", "roughness": 0.35, "clearcoat": 0.8, "clearcoat_roughness": 0.05 }
+}"##,
+    ),
+    (
+        "metal_grate",
+        "steel grate with see-through holes (cut-out alpha)",
+        r##"{
+  "name": "metal_grate",
+  "nodes": {
+    "holes": { "type": "brick", "scale": 6, "offset": 0, "brick_width": 0.25, "row_height": 0.25,
+               "mortar_size": 0.035, "mortar_smooth": 0.0 },
+    "rust":  { "type": "noise", "scale": 10, "detail": 6 },
+    "col":   { "type": "color_ramp", "fac": "@rust", "stops": [[0.45, "#55585b"], [0.75, "#6b4a35"]] },
+    "r":     { "type": "map_range", "value": "@rust", "to_min": 0.4, "to_max": 0.8 }
+  },
+  "output": { "base_color": "@col", "metallic": 0.8, "roughness": "@r", "alpha": "@holes.fac",
+              "alpha_mode": "clip", "alpha_cutoff": 0.5, "double_sided": true }
+}"##,
+    ),
+    (
         "checker",
         "UV test checkerboard",
         r##"{

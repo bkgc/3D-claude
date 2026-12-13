@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process;
 
-pub const USAGE: &str = "[--list] [--reference] [--print PRESET] [--size PX] [--out|-o PREFIX] [--preview PNG] [--preview-size PX] [--seed N] [--json] <graph.json|PRESET|->";
+pub const USAGE: &str = "[--list] [--reference] [--print PRESET] [--blender-rebuild PY] [--size PX] [--out|-o PREFIX] [--preview PNG] [--preview-size PX] [--seed N] [--blender PY] [--tile M] [--json] <graph.json|PRESET|->";
 
 fn fail(code: i32, msg: &str) -> ! {
     eprintln!("ERR: {msg}");
@@ -20,20 +20,20 @@ fn number(args: &[String], i: usize, flag: &str, max: usize) -> usize {
     }
 }
 
-fn load(source: &str) -> Shader {
+/// The graph JSON text behind `source` (a .json file, a preset name or '-' for stdin).
+fn load_text(source: &str) -> String {
     if source == "-" {
         let mut s = String::new();
         if let Err(e) = io::stdin().read_to_string(&mut s) {
             fail(1, &format!("reading stdin: {e}"));
         }
-        return Shader::parse(&s).unwrap_or_else(|e| fail(1, &e));
+        return s;
     }
     let path = Path::new(source);
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) || path.is_file() {
-        let s = std::fs::read_to_string(path).unwrap_or_else(|e| fail(1, &format!("reading {source}: {e}")));
-        return Shader::parse(&s).unwrap_or_else(|e| fail(1, &format!("{source}: {e}")));
+        return std::fs::read_to_string(path).unwrap_or_else(|e| fail(1, &format!("reading {source}: {e}")));
     }
-    presets::get(source).unwrap_or_else(|| {
+    presets::source(source).map(str::to_string).unwrap_or_else(|| {
         fail(
             1,
             &format!(
@@ -63,6 +63,8 @@ pub fn run(args: &[String]) {
     let mut preview_size = 512usize;
     let mut seed: Option<u32> = None;
     let mut as_json = false;
+    let mut blender: Option<String> = None;
+    let mut tile = 1.0f32;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -83,6 +85,29 @@ pub fn run(args: &[String]) {
                 });
                 super::write_stdout_line(src);
                 return;
+            }
+            "--blender-rebuild" => {
+                let Some(v) = super::option_value(args, i) else { fail(2, "--blender-rebuild requires a .py path") };
+                let p = PathBuf::from(v);
+                write(&p, shader::blender::rebuild_script().as_bytes());
+                super::write_stdout_line(&format!(
+                    "OK wrote {} (in Blender: import the .glb, then run this script in the Scripting tab)",
+                    p.display()
+                ));
+                return;
+            }
+            "--blender" => {
+                let Some(v) = super::option_value(args, i) else { fail(2, "--blender requires a .py path") };
+                blender = Some(v.to_string());
+                i += 2;
+            }
+            "--tile" => {
+                let Some(v) = super::option_value(args, i) else { fail(2, "--tile requires metres per repeat") };
+                tile = match v.parse::<f32>() {
+                    Ok(t) if t.is_finite() && t > 0.0 => t,
+                    _ => fail(2, &format!("--tile must be a number > 0, got '{v}'")),
+                };
+                i += 2;
             }
             "--size" => {
                 size = Some(number(args, i, "--size", 4096));
@@ -124,10 +149,10 @@ pub fn run(args: &[String]) {
     let Some(source) = source else {
         fail(2, "`sculta shader` needs a graph .json file, a preset name or '-' (see --list)")
     };
-    let mut sh = load(&source);
-    if let Some(s) = seed {
-        sh.seed = s;
-    }
+    let text = load_text(&source);
+    let label = if source == "-" { String::new() } else { format!("{source}: ") };
+    let (sh, graph) =
+        Shader::parse_with_overrides(&text, seed, None).unwrap_or_else(|e| fail(1, &format!("{label}{e}")));
     let baked = sh.bake_size(size.unwrap_or(sh.size));
 
     let mut written: Vec<(String, PathBuf)> = Vec::new();
@@ -137,6 +162,12 @@ pub fn run(args: &[String]) {
             write(&p, &png);
             written.push((suffix.to_string(), p));
         }
+    }
+    if let Some(p) = &blender {
+        let p = PathBuf::from(p);
+        let py = shader::blender::material_script(&graph, tile).unwrap_or_else(|e| fail(1, &e));
+        write(&p, py.as_bytes());
+        written.push(("blender".into(), p));
     }
     if let Some(p) = &preview {
         let p = PathBuf::from(p);
@@ -175,7 +206,7 @@ pub fn run(args: &[String]) {
             super::write_stdout_line(&format!("  {k:<18} {}", p.display()));
         }
         if written.is_empty() {
-            super::write_stdout_line("  (nothing written: add --out PREFIX and/or --preview PNG)");
+            super::write_stdout_line("  (nothing written: add --out PREFIX, --preview PNG and/or --blender PY)");
         }
     }
 }

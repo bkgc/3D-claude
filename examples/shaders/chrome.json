@@ -1,0 +1,4 @@
+{
+  "name": "chrome",
+  "output": { "base_color": "#f2f2f2", "metallic": 1.0, "roughness": 0.03 }
+}

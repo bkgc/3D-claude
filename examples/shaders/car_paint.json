@@ -1,0 +1,12 @@
+{
+  "name": "car_paint",
+  "nodes": {
+    "flake": { "type": "white_noise" },
+    "m":     { "type": "map_range", "value": "@flake", "to_min": 0.5, "to_max": 0.9 },
+    "r":     { "type": "map_range", "value": "@flake", "to_min": 0.25, "to_max": 0.45 },
+    "tone":  { "type": "noise", "scale": 2, "detail": 2 },
+    "col":   { "type": "color_ramp", "fac": "@tone", "stops": [[0.3, "#7a0d12"], [0.7, "#9c1419"]] }
+  },
+  "output": { "base_color": "@col", "metallic": "@m", "roughness": "@r",
+              "clearcoat": 1.0, "clearcoat_roughness": 0.03 }
+}

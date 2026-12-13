@@ -84,3 +84,22 @@ fn lists_presets_and_prints_the_node_reference() {
     let help = sculta(&["shader", "--help"]);
     assert!(String::from_utf8_lossy(&help.stdout).starts_with("USAGE:\n  sculta shader "));
 }
+
+#[test]
+fn writes_blender_scripts() {
+    let dir = tmp_dir("blender");
+    let one = dir.join("velvet.py");
+    let o = sculta(&["shader", "velvet", "--size", "16", "--tile", "0.5", "--blender", one.to_str().expect("path")]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let text = std::fs::read_to_string(&one).expect("script");
+    assert!(text.contains("GRAPH = json.loads(") && text.contains("TILE = 0.5"), "material script");
+
+    let all = dir.join("rebuild.py");
+    let o = sculta(&["shader", "--blender-rebuild", all.to_str().expect("path")]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(std::fs::read_to_string(&all).expect("script").contains("def rebuild_imported"));
+
+    let o = sculta(&["shader", "wood", "--tile", "0"]);
+    assert_eq!(o.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}

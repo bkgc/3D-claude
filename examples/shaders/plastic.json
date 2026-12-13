@@ -1,0 +1,8 @@
+{
+  "name": "plastic",
+  "nodes": {
+    "n": { "type": "noise", "scale": 20, "detail": 3 },
+    "r": { "type": "map_range", "value": "@n", "to_min": 0.22, "to_max": 0.3 }
+  },
+  "output": { "base_color": "#c42a2a", "roughness": "@r" }
+}

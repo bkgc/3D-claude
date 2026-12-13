@@ -3,7 +3,7 @@
 
 use super::{linear_to_srgb, Baked};
 use crate::math::Vec3;
-use crate::mesh::{Material, PolyMesh, Texture};
+use crate::mesh::{AlphaMode, Material, PolyMesh, Texture};
 use std::sync::Arc;
 
 /// glTF sampler: linear magnification, trilinear minification, repeat in both directions.
@@ -22,14 +22,41 @@ fn png(name: String, data: Vec<u8>) -> Texture {
 /// varies), normal (when the shader has a height) and emission. Texture factors are set to
 /// identity so the maps show as baked; constant roughness / metallic stay as factors.
 pub fn material_from_baked(b: &Baked, name: &str) -> Material {
+    let p = &b.props;
     let mut m = Material {
         name: name.to_string(),
         color: [1.0, 1.0, 1.0, 1.0],
         metallic: b.metallic.mean(),
         roughness: b.roughness.mean(),
-        base_color_tex: Some(png(format!("{name}_albedo"), b.base_color_png())),
+        transmission: p.transmission,
+        ior: p.ior,
+        double_sided: p.double_sided,
+        clearcoat: p.clearcoat,
+        clearcoat_roughness: p.clearcoat_roughness,
+        sheen_color: p.sheen_color,
+        sheen_roughness: p.sheen_roughness,
+        specular: p.specular,
+        thickness: p.thickness,
+        attenuation_color: p.attenuation_color,
+        attenuation_distance: p.attenuation_distance,
+        alpha_mode: p.alpha_mode,
         ..Material::default()
     };
+    let first = b.base_color.first().copied().unwrap_or([0.6, 0.6, 0.6, 1.0]);
+    if b.base_color.iter().all(|c| c == &first) {
+        // A flat colour needs no image: glass, plastic and paint stay plain factors.
+        m.color = [
+            linear_to_srgb(first[0]).clamp(0.0, 1.0),
+            linear_to_srgb(first[1]).clamp(0.0, 1.0),
+            linear_to_srgb(first[2]).clamp(0.0, 1.0),
+            first[3].clamp(0.0, 1.0),
+        ];
+    } else {
+        m.base_color_tex = Some(png(format!("{name}_albedo"), b.base_color_png()));
+        if b.has_alpha && m.alpha_mode == AlphaMode::Auto {
+            m.alpha_mode = AlphaMode::Blend;
+        }
+    }
     if b.roughness.is_map() || b.metallic.is_map() {
         // The map holds the values, so the factors become 1 (or the constant when only the
         // other channel varies: the map then stores that constant).

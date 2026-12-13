@@ -27,6 +27,7 @@
 //! map as a PNG and [`preview::render_sphere`] draws a material-ball preview.
 
 pub mod apply;
+pub mod blender;
 pub mod noise;
 mod nodes;
 pub mod presets;
@@ -149,6 +150,45 @@ pub struct Shader {
     /// Bump (normal map) strength; `0` disables the normal map even with a height input.
     pub bump_strength: f32,
     pub emission_strength: f32,
+    /// Constant material settings (glass, clear coat, sheen, alpha mode...).
+    pub props: MatProps,
+}
+
+/// Constant, non-baked material settings of a shader, like the matching inputs of Blender's
+/// Principled BSDF. Colours are display sRGB.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MatProps {
+    pub transmission: f32,
+    pub ior: f32,
+    pub clearcoat: f32,
+    pub clearcoat_roughness: f32,
+    pub sheen_color: [f32; 3],
+    pub sheen_roughness: f32,
+    pub specular: f32,
+    pub thickness: f32,
+    pub attenuation_color: [f32; 3],
+    pub attenuation_distance: f32,
+    pub alpha_mode: crate::mesh::AlphaMode,
+    pub double_sided: bool,
+}
+
+impl Default for MatProps {
+    fn default() -> Self {
+        Self {
+            transmission: 0.0,
+            ior: 1.5,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.03,
+            sheen_color: [0.0; 3],
+            sheen_roughness: 0.5,
+            specular: 1.0,
+            thickness: 0.0,
+            attenuation_color: [1.0; 3],
+            attenuation_distance: 0.0,
+            alpha_mode: crate::mesh::AlphaMode::Auto,
+            double_sided: false,
+        }
+    }
 }
 
 /// One baked channel: a constant when the graph does not vary it, otherwise a map.
@@ -195,6 +235,7 @@ pub struct Baked {
     /// Linear-light emission colour.
     pub emission: Option<Vec<[f32; 3]>>,
     pub emission_strength: f32,
+    pub props: MatProps,
 }
 
 #[derive(Debug, Clone)]
@@ -303,6 +344,100 @@ const OUTPUT_FIELDS: &[(&str, Sock)] = &[
     ("emission", Sock::Color),
 ];
 const OUTPUT_SCALARS: &[&str] = &["bump_strength", "emission_strength"];
+/// Constant material settings in `output` (see [`MatProps`]).
+const OUTPUT_PROPS: &[&str] = &[
+    "transmission",
+    "ior",
+    "clearcoat",
+    "clearcoat_roughness",
+    "sheen_color",
+    "sheen_roughness",
+    "specular",
+    "thickness",
+    "attenuation_color",
+    "attenuation_distance",
+    "alpha_mode",
+    "alpha_cutoff",
+    "double_sided",
+];
+
+/// Parse the constant material settings of `output`.
+fn parse_props(out: &serde_json::Map<String, Value>) -> Result<MatProps, String> {
+    use crate::mesh::AlphaMode;
+    let mut p = MatProps::default();
+    let num = |k: &str, lo: f32, hi: f32| -> Result<Option<f32>, String> {
+        match out.get(k) {
+            None => Ok(None),
+            Some(v) => {
+                let x = v
+                    .as_f64()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| format!("output.{k}: expected a number"))? as f32;
+                if !(lo..=hi).contains(&x) {
+                    return Err(format!("output.{k}: {x} out of range {lo}..={hi}"));
+                }
+                Ok(Some(x))
+            }
+        }
+    };
+    let srgb = |k: &str| -> Result<Option<[f32; 3]>, String> {
+        match out.get(k) {
+            None => Ok(None),
+            Some(v) => {
+                let c = parse_color(v, &format!("output.{k}"))?;
+                Ok(Some([linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2])]))
+            }
+        }
+    };
+    if let Some(x) = num("transmission", 0.0, 1.0)? {
+        p.transmission = x;
+    }
+    if let Some(x) = num("ior", 1.0, 3.0)? {
+        p.ior = x;
+    }
+    if let Some(x) = num("clearcoat", 0.0, 1.0)? {
+        p.clearcoat = x;
+    }
+    if let Some(x) = num("clearcoat_roughness", 0.0, 1.0)? {
+        p.clearcoat_roughness = x;
+    }
+    if let Some(c) = srgb("sheen_color")? {
+        p.sheen_color = c;
+    }
+    if let Some(x) = num("sheen_roughness", 0.0, 1.0)? {
+        p.sheen_roughness = x;
+    }
+    if let Some(x) = num("specular", 0.0, 1.0)? {
+        p.specular = x;
+    }
+    if let Some(x) = num("thickness", 0.0, 1000.0)? {
+        p.thickness = x;
+    }
+    if let Some(c) = srgb("attenuation_color")? {
+        p.attenuation_color = c;
+    }
+    if let Some(x) = num("attenuation_distance", 0.0, 1.0e6)? {
+        p.attenuation_distance = x;
+    }
+    let cutoff = num("alpha_cutoff", 0.0, 1.0)?;
+    p.alpha_mode = match out.get("alpha_mode") {
+        None => match cutoff {
+            Some(c) => AlphaMode::Mask(c),
+            None => AlphaMode::Auto,
+        },
+        Some(v) => match v.as_str() {
+            Some("auto") => AlphaMode::Auto,
+            Some("opaque") => AlphaMode::Opaque,
+            Some("blend") => AlphaMode::Blend,
+            Some("clip") | Some("mask") => AlphaMode::Mask(cutoff.unwrap_or(0.5)),
+            _ => return Err(format!("output.alpha_mode: expected \"auto\", \"opaque\", \"blend\" or \"clip\", got {v}")),
+        },
+    };
+    if let Some(v) = out.get("double_sided") {
+        p.double_sided = v.as_bool().ok_or("output.double_sided: expected true or false")?;
+    }
+    Ok(p)
+}
 const TOP_KEYS: &[&str] = &["name", "size", "tileable", "seed", "nodes", "output", "description"];
 
 impl Shader {
@@ -491,12 +626,16 @@ impl Shader {
                 } else {
                     emission_strength = x.max(0.0);
                 }
+            } else if OUTPUT_PROPS.contains(&k.as_str()) {
+                // Parsed below by `parse_props`.
             } else {
                 let mut valid: Vec<&str> = OUTPUT_FIELDS.iter().map(|x| x.0).collect();
                 valid.extend(OUTPUT_SCALARS);
+                valid.extend(OUTPUT_PROPS);
                 return Err(format!("output: unknown key '{k}' (valid: {})", valid.join(", ")));
             }
         }
+        let props = parse_props(out_obj)?;
         let gray = |v: f32| Src::Const([v, v, v, 1.0], Sock::Float);
         Ok(Shader {
             name,
@@ -515,7 +654,25 @@ impl Shader {
             emission: fields.get("emission").copied(),
             bump_strength,
             emission_strength,
+            props,
         })
+    }
+
+    /// Compile `json` with optional seed and bump-strength overrides written into the graph, and
+    /// return the shader with the final graph as compact JSON (what gets stored for Blender).
+    ///
+    /// # Errors
+    /// See [`Shader::parse`].
+    pub fn parse_with_overrides(json: &str, seed: Option<u32>, bump: Option<f32>) -> Result<(Self, String), String> {
+        let mut v: Value = serde_json::from_str(json).map_err(|e| format!("shader: invalid JSON: {e}"))?;
+        if let (Some(seed), Some(o)) = (seed, v.as_object_mut()) {
+            o.insert("seed".into(), Value::from(seed));
+        }
+        if let (Some(b), Some(out)) = (bump, v.get_mut("output").and_then(Value::as_object_mut)) {
+            out.insert("bump_strength".into(), Value::from(f64::from(b.max(0.0))));
+        }
+        let sh = Self::from_value(&v)?;
+        Ok((sh, v.to_string()))
     }
 
     /// Node names in evaluation order.
@@ -664,6 +821,7 @@ impl Shader {
             normal,
             emission: self.emission.is_some().then_some(emis),
             emission_strength: self.emission_strength,
+            props: self.props,
         }
     }
 }
@@ -714,7 +872,7 @@ fn fetch(s: Src, want: Sock, u: f32, v: f32, vals: &[[V4; 3]]) -> V4 {
 }
 
 /// Scale from UV-space height slope to normal tilt at `bump_strength = 1`.
-const BUMP_SCALE: f32 = 1.0 / 24.0;
+pub(crate) const BUMP_SCALE: f32 = 1.0 / 24.0;
 
 /// Tangent-space normals from a height map by central differences in UV space, so the look
 /// does not depend on the bake resolution.

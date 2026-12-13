@@ -238,3 +238,64 @@ fn normal_map_bitangent_points_up_the_image() {
     }
     assert!(checked >= 12);
 }
+
+fn part_material(src: &str, part: &str) -> serde_json::Value {
+    let s = eval(src);
+    let p = s.get_part(part).expect("part");
+    let bytes = sculta_core::export::write_glb_bytes(p, true).expect("glb");
+    let j = glb_json(&bytes);
+    let used: Vec<String> = j["extensionsUsed"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let mut m = j["materials"][0].clone();
+    m["__used"] = serde_json::json!(used);
+    m
+}
+
+#[test]
+fn material_types_export_their_gltf_extensions() {
+    let glass = part_material("ball = sphere(0.5) | shader(\"glass\", size=16)", "ball");
+    assert!(glass["extensions"]["KHR_materials_transmission"]["transmissionFactor"].as_f64() > Some(0.9), "{glass}");
+    assert!(glass["extensions"]["KHR_materials_ior"].is_null(), "1.5 is glTF's default IOR: {glass}");
+    let water = part_material("pool = box(2, 2, 0.5) | shader(\"water\", size=16)", "pool");
+    assert!((water["extensions"]["KHR_materials_ior"]["ior"].as_f64().unwrap_or(0.0) - 1.333).abs() < 1e-3, "{water}");
+    assert!(glass["pbrMetallicRoughness"]["baseColorTexture"].is_null(), "flat colour, no texture: {glass}");
+
+    let tinted = part_material("ball = sphere(0.5) | shader(\"tinted_glass\", size=16)", "ball");
+    let vol = &tinted["extensions"]["KHR_materials_volume"];
+    assert!(vol["attenuationDistance"].as_f64() > Some(0.0), "{tinted}");
+    assert_eq!(vol["attenuationColor"].as_array().map(Vec::len), Some(3), "{tinted}");
+
+    let paint = part_material("car = box(1, 1, 1) | shader(\"car_paint\", size=16)", "car");
+    assert!(paint["extensions"]["KHR_materials_clearcoat"]["clearcoatFactor"].as_f64() > Some(0.5), "{paint}");
+
+    let velvet = part_material("cushion = box(1, 1, 1) | shader(\"velvet\", size=16)", "cushion");
+    assert!(velvet["extensions"]["KHR_materials_sheen"]["sheenColorFactor"].is_array(), "{velvet}");
+
+    let grate = part_material("g = box(1, 0.05, 1) | shader(\"metal_grate\", size=16)", "g");
+    assert_eq!(grate["alphaMode"], "MASK", "{grate}");
+    assert!(grate["alphaCutoff"].is_number(), "{grate}");
+    assert_eq!(grate["doubleSided"], true, "{grate}");
+
+    for m in [&glass, &tinted, &paint, &velvet, &grate] {
+        for ext in m["extensions"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            assert!(m["__used"].as_array().is_some_and(|u| u.iter().any(|x| x == &ext)), "{ext} not in extensionsUsed");
+        }
+    }
+}
+
+#[test]
+fn materials_carry_their_graph_for_blender() {
+    let m = part_material("crate = box(2, 2, 2) | shader(\"wood\", size=16, tile=0.5, seed=4)", "crate");
+    let graph = m["extras"]["sculta_shader"].as_str().expect("graph string in extras");
+    let v: serde_json::Value = serde_json::from_str(graph).expect("graph JSON");
+    assert_eq!(v["name"], "wood");
+    assert_eq!(v["seed"], 4, "the seed override is in the stored graph");
+    assert!(sculta_core::shader::Shader::parse(graph).is_ok());
+    assert_eq!(m["extras"]["sculta_tile"].as_f64(), Some(0.5));
+
+    // A plain material has no Sculta extras.
+    let plain = part_material("b = box(1, 1, 1)", "b");
+    assert!(plain["extras"].is_null(), "{plain}");
+}

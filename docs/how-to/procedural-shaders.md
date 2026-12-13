@@ -82,7 +82,105 @@ una proyección en caja: cada cara toma la textura desde el eje al que más mira
 En Unity, importa el `.glb` con el paquete **glTFast** (`com.unity.cloud.gltfast`) y arrástralo a
 la escena. Los materiales salen con sus texturas asignadas.
 
-Limitación actual: la salida `alpha` del grafo no se convierte en transparencia en el `.glb`.
+La salida `alpha` del grafo se exporta como transparencia (`BLEND`) o como recorte (`MASK`,
+con `alpha_mode: "clip"`), según [Tipos de material](#tipos-de-material).
+
+## Tipos de material
+
+Además de los mapas, el `output` del grafo puede pedir las propiedades de material de Blender
+que glTF sabe guardar. Así se hacen vidrio, agua, pintura de auto, terciopelo o rejillas
+recortadas, y Unity (glTFast) y Blender las leen al importar el `.glb`.
+
+![Materiales incluidos](../images/shaders/materials.png)
+
+| Clave en `output` | Rango | Equivale en Blender (Principled BSDF) | glTF |
+| --- | --- | --- | --- |
+| `transmission` | 0 a 1 | Transmission Weight (vidrio, agua) | `KHR_materials_transmission` |
+| `ior` | 1 a 3 | IOR (1.5 vidrio, 1.333 agua) | `KHR_materials_ior` |
+| `thickness`, `attenuation_color`, `attenuation_distance` | metros, color | Volume Absorption (color del vidrio grueso) | `KHR_materials_volume` |
+| `clearcoat`, `clearcoat_roughness` | 0 a 1 | Coat Weight, Coat Roughness (barniz, pintura de auto) | `KHR_materials_clearcoat` |
+| `sheen_color`, `sheen_roughness` | color, 0 a 1 | Sheen (terciopelo, tela) | `KHR_materials_sheen` |
+| `specular` | 0 a 1 (1 por defecto) | Specular IOR Level, que vale la mitad (goma, materiales sin brillo) | `KHR_materials_specular` |
+| `alpha_mode` | `auto`, `opaque`, `blend`, `clip` | Transparencia mezclada o recorte | `alphaMode` |
+| `alpha_cutoff` | 0 a 1 | Umbral del recorte (implica `clip`) | `alphaCutoff` |
+| `double_sided` | `true` / `false` | Backface Culling desactivado | `doubleSided` |
+
+Los 15 materiales nuevos son presets: `glass`, `frosted_glass`, `tinted_glass`, `water`,
+`plastic`, `rubber`, `car_paint`, `gold`, `copper`, `brushed_steel`, `chrome`, `velvet`,
+`fabric`, `ceramic` y `metal_grate`. Se usan igual que los demás:
+
+```text
+ventana = box(1, 0.02, 1.2) | shader("frosted_glass")
+auto    = box(4, 1.8, 1.2) | bevel(all, 0.1) | shader("car_paint")
+rejilla = box(1, 0.05, 1) | shader("metal_grate", tile=0.5)
+```
+
+Para crear el tuyo, copia uno (`sculta shader --print car_paint > mi_pintura.json`), cambia los
+nodos o las propiedades, y úsalo con `shader("mi_pintura.json")`.
+
+Un color plano (por ejemplo `"base_color": "#ffffff"` en el vidrio) se exporta como color del
+material, sin textura. La piel con dispersión bajo la superficie (subsurface) no existe en glTF,
+así que no se incluye.
+
+## Seguir trabajando en Blender
+
+Cada material hecho con `| shader(...)` guarda su grafo dentro del `.glb` (en `extras` del
+material). Con eso, Blender puede reconstruirlo como **nodos editables**: Noise, Voronoi,
+Wave, Brick, Color Ramp, Math, Mix... conectados a un Principled BSDF, con el relieve en un nodo
+Bump y las propiedades de la tabla anterior ya puestas.
+
+![Materiales reconstruidos como nodos en Blender](../images/shaders/blender_nodes.png)
+
+Hay tres caminos:
+
+1. **Exportar directo a `.blend`** (necesita Blender instalado, o `BLENDER_BIN=/ruta/a/blender`):
+
+   ```bash
+   sculta eval --scene examples/shaders/props.sculta -o props.blend
+   ```
+
+   Los materiales ya vienen como nodos. El archivo incluye el texto `sculta_nodes.py` por si
+   quieres volver a generarlos.
+
+2. **Importar el `.glb` en Blender** (File > Import > glTF 2.0) y luego correr el script:
+
+   ```bash
+   sculta shader --blender-rebuild sculta_nodes.py
+   ```
+
+   En Blender, pestaña **Scripting** > **Open** > `sculta_nodes.py` > **Run Script**. Reemplaza los
+   nodos de cada material de Sculta por los procedurales.
+
+3. **Un solo material**, sin modelo:
+
+   ```bash
+   sculta shader car_paint --blender car_paint.py --tile 1
+   ```
+
+   Al correrlo en Blender crea el material `car_paint` y lo pone en los objetos seleccionados.
+
+Las texturas horneadas se quedan en el material, dentro del marco "Sculta baked textures", por si
+las quieres conectar de nuevo. Los nodos de Blender usan las mismas escalas y colores, pero su
+ruido no es idéntico píxel a píxel al de Sculta: el patrón es del mismo tipo, no una copia exacta.
+La semilla (`seed`) se aplica moviendo el patrón con un nodo Mapping, porque el ruido de Blender
+no tiene semilla.
+
+## Desde Claude (MCP)
+
+El servidor MCP `sculta-mcp` tiene la herramienta `shader`, así que Claude (Claude Code o Claude
+Desktop) puede crear y probar materiales sin salir de la conversación:
+
+| `action` | Qué hace |
+| --- | --- |
+| `list`, `reference`, `print` | Lista los presets, la referencia de nodos o el JSON de un preset |
+| `preview` | Hornea el grafo y devuelve la esfera de vista previa como imagen |
+| `bake` | Escribe los mapas PNG con el prefijo `out` |
+| `blender` | Escribe en `out` el script `.py` para Blender (con `graph`: un material; sin `graph`: el que reconstruye un `.glb` importado) |
+
+`graph` acepta un preset, un grafo JSON o una ruta `.json`; también hay `seed`, `size` y `tile`.
+Para poner el material en un modelo se usa la herramienta `eval` con `| shader(...)`, y para
+exportar, `export` con `.glb` o `.blend`. La configuración del servidor está en
+[docs/agent-setup.md](../agent-setup.md).
 
 ## Formato del grafo
 
@@ -110,8 +208,8 @@ Limitación actual: la salida `alpha` del grafo no se convierte en transparencia
   `"@nodo"` (primera salida) o `"@nodo.salida"` (por ejemplo `"@n.color"`).
 - Los colores se mezclan en espacio lineal, como en Blender.
 - `output` acepta `base_color`, `roughness`, `metallic`, `alpha`, `height`, `emission`,
-  y los números `bump_strength` (fuerza del normal map, `0` lo desactiva) y
-  `emission_strength`.
+  los números `bump_strength` (fuerza del normal map, `0` lo desactiva) y
+  `emission_strength`, y las propiedades de [Tipos de material](#tipos-de-material).
 - `seed` cambia el patrón aleatorio sin tocar el grafo (`--seed` en la CLI).
 - Con `tileable: true` (por defecto) las escalas de ruido, voronoi, ondas, damero y ladrillos
   se redondean para que el patrón cierre exactamente en el borde. Si usas `mapping`, deja sus

@@ -4229,29 +4229,33 @@ impl<'a> Parser<'a> {
                     .as_str(&ctx)?
                     .trim()
                     .to_string();
-                let mut sh = if src.starts_with('{') {
-                    sculta_core::shader::Shader::parse(&src).map_err(|e| format!("{ctx}: {e}"))?
-                } else if let Some(p) = sculta_core::shader::presets::get(&src) {
-                    p
+                let text = if src.starts_with('{') {
+                    src.clone()
+                } else if let Some(t) = sculta_core::shader::presets::source(&src) {
+                    t.to_string()
                 } else if src.to_ascii_lowercase().ends_with(".json") || self.scene.read_text_asset(&src).is_ok() {
-                    let text = self.scene.read_text_asset(&src).map_err(|e| format!("{ctx}: {e}"))?;
-                    sculta_core::shader::Shader::parse(&text).map_err(|e| format!("{ctx}: {src}: {e}"))?
+                    self.scene.read_text_asset(&src).map_err(|e| format!("{ctx}: {e}"))?
                 } else {
                     return Err(format!(
                         "{ctx}: unknown shader '{src}' (presets: {}; or give a .json graph file or inline JSON)",
                         sculta_core::shader::presets::names().join(", ")
                     ));
                 };
-                if let Some(v) = kw.get("seed") {
-                    let seed = v.as_num(&ctx)?;
-                    if !(0.0..=u32::MAX as f64).contains(&seed) {
-                        return Err(format!("{ctx}: seed must be a whole number >= 0"));
+                let label = if src.starts_with('{') { String::new() } else { format!("{src}: ") };
+                let seed = match kw.get("seed") {
+                    Some(v) => {
+                        let seed = v.as_num(&ctx)?;
+                        if !(0.0..=u32::MAX as f64).contains(&seed) || seed.fract() != 0.0 {
+                            return Err(format!("{ctx}: seed must be a whole number >= 0"));
+                        }
+                        Some(seed as u32)
                     }
-                    sh.seed = seed as u32;
-                }
-                if let Some(v) = kw.get("bump") {
-                    sh.bump_strength = v.as_num(&ctx)?.max(0.0) as f32;
-                }
+                    None => None,
+                };
+                let bump = kw.get("bump").map(|v| v.as_num(&ctx)).transpose()?.map(|b| b.max(0.0) as f32);
+                // Overrides go into the graph itself, so the copy kept for Blender matches the bake.
+                let (sh, graph) = sculta_core::shader::Shader::parse_with_overrides(&text, seed, bump)
+                    .map_err(|e| format!("{ctx}: {label}{e}"))?;
                 let size = match kw.get("size") {
                     Some(v) => {
                         let n = v.as_num(&ctx)?;
@@ -4293,8 +4297,12 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: faces='{}' matches no faces", tag_filter.unwrap_or("")));
                 }
                 let baked = sh.bake_size(size);
-                let mat = sculta_core::shader::apply::material_from_baked(&baked, &name);
+                let mut mat = sculta_core::shader::apply::material_from_baked(&baked, &name);
+                mat.shader_graph = Some(std::sync::Arc::from(graph));
                 let projected = sculta_core::shader::apply::box_project_uvs(&mut mesh, &selected, tile);
+                if projected > 0 {
+                    mat.shader_tile = tile as f32;
+                }
                 mesh.assign_material(mat, tag_filter);
                 self.scene.push_note(format!(
                     "shader '{name}': {size}px maps on {} faces ({} box-projected, tile={tile})",

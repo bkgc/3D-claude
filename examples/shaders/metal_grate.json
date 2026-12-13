@@ -1,0 +1,12 @@
+{
+  "name": "metal_grate",
+  "nodes": {
+    "holes": { "type": "brick", "scale": 6, "offset": 0, "brick_width": 0.25, "row_height": 0.25,
+               "mortar_size": 0.035, "mortar_smooth": 0.0 },
+    "rust":  { "type": "noise", "scale": 10, "detail": 6 },
+    "col":   { "type": "color_ramp", "fac": "@rust", "stops": [[0.45, "#55585b"], [0.75, "#6b4a35"]] },
+    "r":     { "type": "map_range", "value": "@rust", "to_min": 0.4, "to_max": 0.8 }
+  },
+  "output": { "base_color": "@col", "metallic": 0.8, "roughness": "@r", "alpha": "@holes.fac",
+              "alpha_mode": "clip", "alpha_cutoff": 0.5, "double_sided": true }
+}
