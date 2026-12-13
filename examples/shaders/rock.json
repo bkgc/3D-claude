@@ -1,0 +1,13 @@
+{
+  "name": "rock",
+  "nodes": {
+    "detail": { "type": "noise", "scale": 4, "detail": 8, "roughness": 0.6 },
+    "cells":  { "type": "voronoi", "scale": 5, "feature": "distance_to_edge" },
+    "crack":  { "type": "map_range", "value": "@cells", "from_min": 0.0, "from_max": 0.06 },
+    "tone":   { "type": "color_ramp", "fac": "@detail",
+                "stops": [[0.25, "#3a3835"], [0.55, "#77726a"], [0.8, "#a39d92"]] },
+    "col":    { "type": "mix", "blend": "multiply", "fac": 0.8, "a": "@tone", "b": "@crack" },
+    "h":      { "type": "math", "op": "multiply", "a": "@detail", "b": "@crack" }
+  },
+  "output": { "base_color": "@col", "roughness": 0.85, "height": "@h", "bump_strength": 3 }
+}

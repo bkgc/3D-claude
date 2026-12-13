@@ -1,0 +1,5 @@
+{
+  "name": "checker",
+  "nodes": { "c": { "type": "checker", "scale": 8, "color1": "#e6e6e6", "color2": "#303030" } },
+  "output": { "base_color": "@c", "roughness": 0.5 }
+}

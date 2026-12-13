@@ -128,6 +128,40 @@ fn default_ior() -> f32 {
     1.5
 }
 
+#[inline]
+fn default_one() -> f32 {
+    1.0
+}
+
+#[inline]
+fn default_clearcoat_roughness() -> f32 {
+    0.03
+}
+
+#[inline]
+fn default_sheen_roughness() -> f32 {
+    0.5
+}
+
+#[inline]
+fn default_white() -> [f32; 3] {
+    [1.0, 1.0, 1.0]
+}
+
+/// How a material's alpha (base colour `color[3]` times the texture's alpha) is used.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub enum AlphaMode {
+    /// Blend when `color[3] < 1`, otherwise opaque (Sculta's original behaviour).
+    #[default]
+    Auto,
+    /// Ignore alpha.
+    Opaque,
+    /// Alpha blending (glTF `BLEND`): smoke, thin films, fading decals.
+    Blend,
+    /// Cut-out (glTF `MASK`): pixels with alpha below the cutoff are discarded. Leaves, fences, grates.
+    Mask(f32),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Material {
     pub name: String,
@@ -151,12 +185,59 @@ pub struct Material {
     /// Render both sides of faces (emits glTF `doubleSided: true`).
     #[serde(default)]
     pub double_sided: bool,
+    /// Clear-coat layer `0.0..=1.0` over the base (`KHR_materials_clearcoat`): car paint, varnish, lacquer.
+    #[serde(default)]
+    pub clearcoat: f32,
+    /// Roughness of the clear-coat layer (default `0.03`).
+    #[serde(default = "default_clearcoat_roughness")]
+    pub clearcoat_roughness: f32,
+    /// Display sRGB sheen colour (all zeros = none) for cloth and velvet (`KHR_materials_sheen`).
+    #[serde(default)]
+    pub sheen_color: [f32; 3],
+    /// Sheen roughness (default `0.5`).
+    #[serde(default = "default_sheen_roughness")]
+    pub sheen_roughness: f32,
+    /// Strength of dielectric reflections `0.0..=1.0` (`KHR_materials_specular`, default `1.0`).
+    /// Lower it for chalky or rubbery surfaces.
+    #[serde(default = "default_one")]
+    pub specular: f32,
+    /// Volume thickness in metres for refraction through solid glass or liquid
+    /// (`KHR_materials_volume`, `0` = thin-walled).
+    #[serde(default)]
+    pub thickness: f32,
+    /// Display sRGB colour light turns into after travelling `attenuation_distance` inside the volume.
+    #[serde(default = "default_white")]
+    pub attenuation_color: [f32; 3],
+    /// Distance in metres for `attenuation_color` (`0` = no absorption).
+    #[serde(default)]
+    pub attenuation_distance: f32,
+    /// How alpha is used (`Auto` blends when `color[3] < 1`).
+    #[serde(default)]
+    pub alpha_mode: AlphaMode,
     /// glTF `baseColorTexture`, sampled with the faces' `uvs` (`TEXCOORD_0`).
     #[serde(skip)]
     pub base_color_tex: Option<Texture>,
     /// glTF `emissiveTexture`, sampled with the faces' `uvs` (`TEXCOORD_0`).
     #[serde(skip)]
     pub emissive_tex: Option<Texture>,
+    /// glTF `metallicRoughnessTexture` (G = roughness, B = metallic), multiplied by the factors.
+    #[serde(skip)]
+    pub metallic_roughness_tex: Option<Texture>,
+    /// glTF tangent-space `normalTexture` (OpenGL / +Y convention); exported with `TANGENT`s.
+    #[serde(skip)]
+    pub normal_tex: Option<Texture>,
+    /// Display-sRGB average of the base colour texture. The software preview renderer does not
+    /// sample textures, so it tints the material with this instead.
+    #[serde(skip)]
+    pub tex_preview_color: Option<[f32; 3]>,
+    /// The procedural shader graph (JSON) the textures were baked from. Exported as glTF material
+    /// `extras.sculta_shader` so Blender can rebuild it as editable nodes.
+    #[serde(skip)]
+    pub shader_graph: Option<std::sync::Arc<str>>,
+    /// Metres per texture repeat the graph was projected with (0 = the mesh's own UVs). Exported
+    /// as `extras.sculta_tile` so Blender's bump matches the baked normal map.
+    #[serde(skip)]
+    pub shader_tile: f32,
 }
 
 impl Default for Material {
@@ -171,8 +252,22 @@ impl Default for Material {
             transmission: 0.0,
             ior: 1.5,
             double_sided: false,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.03,
+            sheen_color: [0.0; 3],
+            sheen_roughness: 0.5,
+            specular: 1.0,
+            thickness: 0.0,
+            attenuation_color: [1.0; 3],
+            attenuation_distance: 0.0,
+            alpha_mode: AlphaMode::Auto,
             base_color_tex: None,
             emissive_tex: None,
+            metallic_roughness_tex: None,
+            normal_tex: None,
+            tex_preview_color: None,
+            shader_graph: None,
+            shader_tile: 0.0,
         }
     }
 }
@@ -470,7 +565,26 @@ impl Material {
     /// True when the material uses alpha blending (`color[3] < 1.0`).
     #[inline]
     pub fn is_alpha_blended(&self) -> bool {
-        self.color[3] < 1.0 - 1e-4
+        match self.alpha_mode {
+            AlphaMode::Auto => self.color[3] < 1.0 - 1e-4,
+            AlphaMode::Blend => true,
+            AlphaMode::Opaque | AlphaMode::Mask(_) => false,
+        }
+    }
+
+    /// The alpha cutoff when the material is a cut-out (glTF `MASK`).
+    #[inline]
+    pub fn alpha_cutoff(&self) -> Option<f32> {
+        match self.alpha_mode {
+            AlphaMode::Mask(c) => Some(c.clamp(0.0, 1.0)),
+            _ => None,
+        }
+    }
+
+    /// True when the material has a sheen layer.
+    #[inline]
+    pub fn has_sheen(&self) -> bool {
+        self.sheen_color.iter().any(|&c| c > 1e-6)
     }
 
     /// True when any emissive channel is non-zero with positive strength.

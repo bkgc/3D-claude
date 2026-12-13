@@ -423,6 +423,16 @@ impl Scene {
         Ok(mesh)
     }
 
+    /// Read a text asset (for example a shader graph `.json`): an uploaded asset by key, or a
+    /// file under the same sandbox rules as mesh imports.
+    pub fn read_text_asset(&self, path_or_key: &str) -> Result<String, String> {
+        if let Some(bytes) = self.assets.get(path_or_key) {
+            return String::from_utf8(bytes.to_vec()).map_err(|_| format!("asset '{path_or_key}' is not UTF-8 text"));
+        }
+        let path = self.resolve_import_path(path_or_key)?;
+        std::fs::read_to_string(&path).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
+    }
+
     fn resolve_import_path(&self, path_or_key: &str) -> Result<std::path::PathBuf, String> {
         let target = Path::new(path_or_key);
         if !self.allow_fs_import {

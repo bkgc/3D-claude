@@ -1,0 +1,8 @@
+{
+  "name": "gold",
+  "nodes": {
+    "n": { "type": "noise", "scale": 8, "detail": 5 },
+    "r": { "type": "map_range", "value": "@n", "to_min": 0.12, "to_max": 0.25 }
+  },
+  "output": { "base_color": "#f7cd5d", "metallic": 1.0, "roughness": "@r" }
+}

@@ -75,6 +75,9 @@ fn build_gltf_material(
     });
     if mat.is_alpha_blended() {
         obj["alphaMode"] = serde_json::json!("BLEND");
+    } else if let Some(cutoff) = mat.alpha_cutoff() {
+        obj["alphaMode"] = serde_json::json!("MASK");
+        obj["alphaCutoff"] = serde_json::json!(cutoff);
     }
     if mat.double_sided {
         obj["doubleSided"] = serde_json::json!(true);
@@ -111,8 +114,56 @@ fn build_gltf_material(
             serde_json::json!({ "ior": ior }),
         );
     }
+    let coat = mat.clearcoat.clamp(0.0, 1.0);
+    if coat > 1e-4 {
+        used_extensions.insert("KHR_materials_clearcoat");
+        mat_exts.insert(
+            "KHR_materials_clearcoat".into(),
+            serde_json::json!({
+                "clearcoatFactor": coat,
+                "clearcoatRoughnessFactor": mat.clearcoat_roughness.clamp(0.0, 1.0)
+            }),
+        );
+    }
+    if mat.has_sheen() {
+        used_extensions.insert("KHR_materials_sheen");
+        let sc = mat.sheen_color.map(|c| srgb_to_linear(c.clamp(0.0, 1.0)));
+        mat_exts.insert(
+            "KHR_materials_sheen".into(),
+            serde_json::json!({
+                "sheenColorFactor": sc,
+                "sheenRoughnessFactor": mat.sheen_roughness.clamp(0.0, 1.0)
+            }),
+        );
+    }
+    let spec = mat.specular.clamp(0.0, 1.0);
+    if (spec - 1.0).abs() > 1e-4 {
+        used_extensions.insert("KHR_materials_specular");
+        mat_exts.insert(
+            "KHR_materials_specular".into(),
+            serde_json::json!({ "specularFactor": spec }),
+        );
+    }
+    let absorbs = mat.attenuation_distance > 1e-6;
+    if trans > 1e-4 && (mat.thickness > 1e-6 || absorbs) {
+        used_extensions.insert("KHR_materials_volume");
+        let mut vol = serde_json::json!({ "thicknessFactor": mat.thickness.max(0.0) });
+        if absorbs {
+            vol["attenuationDistance"] = serde_json::json!(mat.attenuation_distance);
+            vol["attenuationColor"] =
+                serde_json::json!(mat.attenuation_color.map(|c| srgb_to_linear(c.clamp(0.0, 1.0))));
+        }
+        mat_exts.insert("KHR_materials_volume".into(), vol);
+    }
     if !mat_exts.is_empty() {
         obj["extensions"] = serde_json::Value::Object(mat_exts);
+    }
+    if let Some(g) = &mat.shader_graph {
+        let mut extras = serde_json::json!({ "sculta_shader": g.as_ref() });
+        if mat.shader_tile > 0.0 {
+            extras["sculta_tile"] = serde_json::json!(mat.shader_tile);
+        }
+        obj["extras"] = extras;
     }
     obj
 }
@@ -139,6 +190,12 @@ impl<'a> GlbTextures<'a> {
         }
         if let Some(t) = &mat.emissive_tex {
             obj["emissiveTexture"] = serde_json::json!({ "index": self.index(t) });
+        }
+        if let Some(t) = &mat.metallic_roughness_tex {
+            obj["pbrMetallicRoughness"]["metallicRoughnessTexture"] = serde_json::json!({ "index": self.index(t) });
+        }
+        if let Some(t) = &mat.normal_tex {
+            obj["normalTexture"] = serde_json::json!({ "index": self.index(t) });
         }
     }
 
@@ -203,8 +260,12 @@ impl<'a> GlbTextures<'a> {
 }
 
 fn gltf_material_dedup_key(mat: &Material) -> String {
+    // Materials that differ only in their images must stay separate glTF materials.
+    let tex_id = |t: &Option<Texture>| {
+        t.as_ref().map_or((0usize, 0usize), |t| (std::sync::Arc::as_ptr(&t.data).cast::<u8>() as usize, t.data.len()))
+    };
     format!(
-        "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}",
+        "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}:{:?}:{:?}",
         mat.name,
         mat.color,
         mat.metallic,
@@ -214,6 +275,25 @@ fn gltf_material_dedup_key(mat: &Material) -> String {
         mat.transmission,
         mat.ior,
         mat.double_sided,
+        (
+            mat.clearcoat,
+            mat.clearcoat_roughness,
+            mat.sheen_color,
+            mat.sheen_roughness,
+            mat.specular,
+            mat.thickness,
+            mat.attenuation_color,
+            mat.attenuation_distance,
+            mat.alpha_mode,
+            mat.shader_graph.as_ref().map(|g| (std::sync::Arc::as_ptr(g).cast::<u8>() as usize, g.len())),
+            mat.shader_tile.to_bits(),
+        ),
+        [
+            tex_id(&mat.base_color_tex),
+            tex_id(&mat.emissive_tex),
+            tex_id(&mat.metallic_roughness_tex),
+            tex_id(&mat.normal_tex),
+        ],
     )
 }
 
@@ -473,7 +553,10 @@ fn compute_group_tangents(
             ];
             let b = tan2[k];
             let handed = n_cross_t[0] * b[0] + n_cross_t[1] * b[1] + n_cross_t[2] * b[2];
-            let w = if handed < 0.0 { -1.0f32 } else { 1.0f32 };
+            // `uvs` are already in glTF space (V flipped, image top at v = 0), so `tan2`
+            // points down the image. glTF normal maps are +Y up, so the bitangent
+            // `cross(N, T) * w` must point up the image, the opposite way: flip the sign.
+            let w = if handed > 0.0 { -1.0f32 } else { 1.0f32 };
             out.push([tu[0] as f32, tu[1] as f32, tu[2] as f32, w]);
         } else {
             let fb = ortho_unit_f32(normals[k]);
@@ -2900,9 +2983,35 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
     std::fs::write(&tmp_glb, glb_bytes)
         .map_err(|e| format!("write temp glb {}: {e}", tmp_glb.display()))?;
 
+    /// Deletes the bridge's temporary files however the conversion ends.
+    struct TempFile(std::path::PathBuf);
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _glb_guard = TempFile(tmp_glb.clone());
+
+    // Materials from procedural shaders carry their graph (`extras.sculta_shader`): rebuild them
+    // as editable Blender nodes and keep the script in the file as the text "sculta_nodes.py".
+    let mut rebuild = String::new();
+    let mut _py_guard = None;
+    if glb_bytes.windows(b"sculta_shader".len()).any(|w| w == b"sculta_shader") {
+        let tmp_py = tmp_glb.with_extension("py");
+        std::fs::write(&tmp_py, crate::shader::blender::rebuild_script())
+            .map_err(|e| format!("write temp script {}: {e}", tmp_py.display()))?;
+        rebuild = format!(
+            "src = open({p:?}, encoding='utf-8').read(); ns = {{'__name__': 'sculta_nodes'}}; \
+             exec(compile(src, 'sculta_nodes.py', 'exec'), ns); ns['rebuild_imported'](); \
+             bpy.data.texts.new('sculta_nodes.py').write(src); ",
+            p = tmp_py.to_string_lossy()
+        );
+        _py_guard = Some(TempFile(tmp_py));
+    }
+
     let py = format!(
         "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); \
-         bpy.ops.import_scene.gltf(filepath={:?}); \
+         bpy.ops.import_scene.gltf(filepath={:?}); {rebuild}\
          bpy.ops.wm.save_as_mainfile(filepath={:?})",
         tmp_glb.to_string_lossy(),
         abs_out.to_string_lossy()

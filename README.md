@@ -1,5 +1,7 @@
 > **3D-claude** — este repositorio es un fork de [Sculta](https://github.com/wrong-nebula/sculta) (copyright de sus autores, licencia GPL-3.0-or-later) que conserva todo su historial. Encima de Sculta, 3D-claude añade un sistema de shaders procedurales para generar texturas al estilo de los nodos de Blender. Todo el repositorio, incluido lo que se agregue, se distribuye bajo la misma licencia GPL-3.0-or-later (ver [LICENSE](LICENSE)).
 >
+> **Shaders procedurales:** `sculta shader rock --out tex/rock --preview rock.png` hornea texturas PBR tileables desde un grafo de nodos en JSON, con tipos de material como vidrio, barniz o terciopelo, y los materiales se abren en Blender como nodos editables. Claude los usa con la herramienta MCP `shader`. Guía: [docs/how-to/procedural-shaders.md](docs/how-to/procedural-shaders.md).
+>
 > *This repository is a fork of [Sculta](https://github.com/wrong-nebula/sculta) by its original authors, kept with its full history and distributed under GPL-3.0-or-later. 3D-claude adds procedural shader / texture generation on top.*
 
 # Sculta

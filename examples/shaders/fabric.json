@@ -1,0 +1,14 @@
+{
+  "name": "fabric",
+  "nodes": {
+    "warp":  { "type": "wave", "scale": 40, "direction": "x", "profile": "sine" },
+    "weft":  { "type": "wave", "scale": 40, "direction": "y", "profile": "sine" },
+    "weave": { "type": "math", "op": "maximum", "a": "@warp", "b": "@weft" },
+    "fuzz":  { "type": "noise", "scale": 25, "detail": 5 },
+    "f":     { "type": "math", "op": "multiply_add", "a": "@fuzz", "b": 0.3, "c": "@weave" },
+    "col":   { "type": "color_ramp", "fac": "@f", "stops": [[0.4, "#1f3557"], [1.1, "#5b7aa6"]] }
+  },
+  "output": { "base_color": "@col", "roughness": 0.85, "specular": 0.3,
+              "sheen_color": "#9db4d6", "sheen_roughness": 0.5,
+              "height": "@weave", "bump_strength": 0.6 }
+}

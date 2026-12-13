@@ -1,0 +1,4 @@
+{
+  "name": "glass",
+  "output": { "base_color": "#ffffff", "roughness": 0.0, "transmission": 1.0, "ior": 1.5 }
+}

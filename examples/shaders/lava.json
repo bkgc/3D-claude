@@ -1,0 +1,16 @@
+{
+  "name": "lava",
+  "nodes": {
+    "warp":  { "type": "noise", "scale": 3, "detail": 3 },
+    "cells": { "type": "voronoi", "scale": 4, "feature": "distance_to_edge" },
+    "glow":  { "type": "map_range", "value": "@cells", "from_min": 0.0, "from_max": 0.08,
+               "to_min": 1.0, "to_max": 0.0, "interpolation": "smoothstep" },
+    "crust": { "type": "color_ramp", "fac": "@warp", "stops": [[0.3, "#121010"], [0.7, "#2d2622"]] },
+    "heat":  { "type": "color_ramp", "fac": "@glow",
+               "stops": [[0.0, "#000000"], [0.4, "#c21d00"], [0.8, "#ff7a00"], [1.0, "#ffd35c"]] },
+    "col":   { "type": "mix", "fac": "@glow", "a": "@crust", "b": "@heat" },
+    "h":     { "type": "invert", "color": "@glow" }
+  },
+  "output": { "base_color": "@col", "roughness": 0.75, "emission": "@heat", "emission_strength": 4,
+              "height": "@h", "bump_strength": 2 }
+}

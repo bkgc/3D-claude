@@ -5,6 +5,8 @@
 //!   2. `inspect` — Return scene invariants/tags or a domain topic spec without mutating state
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
 //!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
+//!   5. `shader`  — Procedural materials: list/print presets, preview or bake a node graph, and
+//!      write a Blender script that rebuilds it as editable nodes
 
 use sculta_core::invariants::DisplayVolume;
 use sculta_core::{Scene, SceneError};
@@ -149,6 +151,22 @@ fn tools_schema() -> Value {
                     "size": { "type": "integer", "description": "PNG px." },
                     "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" }
                 }
+            }
+        },
+        {
+            "name": "shader",
+            "description": "Procedural PBR materials as Blender-like node graphs (JSON). list|reference|print: presets and node docs. preview: inline sphere PNG. bake: PNG maps to out prefix. blender: write out .py that builds the graph as editable Blender nodes (no graph: script that rebuilds every material of an imported Sculta .glb). Put on parts in eval: `| shader(\"wood\", tile=1)`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "reference", "print", "preview", "bake", "blender"] },
+                    "graph": { "type": "string", "description": "Preset name, JSON graph or .json path." },
+                    "out": { "type": "string" },
+                    "seed": { "type": "integer" },
+                    "size": { "type": "integer", "description": "Map px." },
+                    "tile": { "type": "number", "description": "Metres per repeat (Blender bump)." }
+                },
+                "required": ["action"]
             }
         }
     ])
@@ -479,6 +497,7 @@ const TOOL_ARGUMENTS: &[(&str, &[&str])] = &[
     ("inspect", &["lint", "part", "topic"]),
     ("tx", &["action", "tag"]),
     ("export", &["part", "path", "paths", "scene", "size", "view"]),
+    ("shader", &["action", "graph", "out", "seed", "size", "tile"]),
 ];
 
 /// Refuse an argument the tool does not declare, so a typo (`stirct`) or an option the tool
@@ -602,8 +621,112 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             let options = export_options(args, &paths)?;
             export_paths(scene, &paths, options, Vec::new())
         }
+        "shader" => shader_tool(args),
         other => Err(format!(
-            "ERR: unknown tool '{other}' (valid: eval, inspect, tx, export)"
+            "ERR: unknown tool '{other}' (valid: eval, inspect, tx, export, shader)"
+        )),
+    }
+}
+
+/// The graph JSON behind a `shader` tool `graph`: inline JSON, a preset name or a `.json` file.
+fn shader_graph_text(graph: &str) -> Result<String, String> {
+    use sculta_core::shader::presets;
+    if graph.starts_with('{') {
+        return Ok(graph.to_string());
+    }
+    if let Some(src) = presets::source(graph) {
+        return Ok(src.to_string());
+    }
+    if graph.to_ascii_lowercase().ends_with(".json") || Path::new(graph).is_file() {
+        let roots = ROOTS.get().map(Vec::as_slice).unwrap_or(&[]);
+        check_inside_roots(roots, graph, "shader graph")?;
+        return std::fs::read_to_string(graph).map_err(|e| format!("ERR: reading {graph}: {e}"));
+    }
+    Err(format!(
+        "ERR: shader: '{graph}' is not a preset, a JSON graph or a .json file (presets: {})",
+        presets::names().join(", ")
+    ))
+}
+
+fn write_out(path: &str, bytes: &[u8]) -> Result<(), String> {
+    check_out_paths(&[path.to_string()])?;
+    let p = Path::new(path);
+    if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("ERR: {e}"))?;
+    }
+    std::fs::write(p, bytes).map_err(|e| format!("ERR: writing {path}: {e}"))
+}
+
+fn shader_tool(args: &Value) -> Result<ToolOk, String> {
+    use sculta_core::shader::{self, presets, Shader};
+    let action = opt_str(args, "action")?.ok_or("ERR: shader: missing 'action'")?;
+    let graph = opt_str(args, "graph")?;
+    let out = opt_str(args, "out")?;
+    let seed = opt_arg(args, "seed", "a whole number >= 0", |v| v.as_u64().and_then(|n| u32::try_from(n).ok()))?;
+    let size = opt_arg(args, "size", "a whole number in 8..=4096", |v| {
+        v.as_f64().filter(|n| n.fract() == 0.0 && (8.0..=4096.0).contains(n)).map(|n| n as usize)
+    })?;
+    let tile = opt_arg(args, "tile", "a number > 0", |v| v.as_f64().filter(|t| t.is_finite() && *t > 0.0))?;
+    let need_graph = || graph.ok_or_else(|| format!("ERR: shader: action '{action}' needs 'graph'"));
+    let compile = |g: &str| -> Result<(Shader, String), String> {
+        let text = shader_graph_text(g)?;
+        Shader::parse_with_overrides(&text, seed, None).map_err(|e| format!("ERR: {e}"))
+    };
+    match action {
+        "list" => Ok(ToolOk::text(
+            presets::list().iter().map(|(n, d)| format!("{n}: {d}")).collect::<Vec<_>>().join("\n"),
+        )),
+        "reference" => Ok(ToolOk::text(shader::reference())),
+        "print" => {
+            let g = need_graph()?;
+            presets::source(g)
+                .map(|s| ToolOk::text(s.to_string()))
+                .ok_or_else(|| format!("ERR: shader: unknown preset '{g}' (presets: {})", presets::names().join(", ")))
+        }
+        "preview" => {
+            let (sh, _) = compile(need_graph()?)?;
+            let baked = sh.bake_size(size.unwrap_or(256));
+            let png = shader::preview::render_sphere(&baked, 384);
+            let mut text = format!("OK shader '{}' preview ({}px maps)", baked.name, baked.size);
+            if let Some(p) = out {
+                write_out(p, &png)?;
+                text.push_str(&format!(", wrote '{p}'"));
+            }
+            Ok(ToolOk::with_pngs(text, vec![png]))
+        }
+        "bake" => {
+            let (sh, _) = compile(need_graph()?)?;
+            let prefix = out.ok_or("ERR: shader: bake needs 'out' (file prefix, e.g. textures/wood)")?;
+            let baked = sh.bake_size(size.unwrap_or(sh.size));
+            let mut lines = vec![format!("OK shader '{}' {}px maps", baked.name, baked.size)];
+            for (suffix, png) in baked.maps() {
+                let p = format!("{prefix}_{suffix}.png");
+                write_out(&p, &png)?;
+                lines.push(format!("  {suffix}: {p}"));
+            }
+            Ok(ToolOk::text(lines.join("\n")))
+        }
+        "blender" => {
+            let path = out.ok_or("ERR: shader: blender needs 'out' (a .py path)")?;
+            let (py, what) = match graph {
+                Some(g) => {
+                    let (sh, json) = compile(g)?;
+                    let py = shader::blender::material_script(&json, tile.unwrap_or(1.0) as f32)
+                        .map_err(|e| format!("ERR: {e}"))?;
+                    (py, format!("builds material '{}' on the selected objects", sh.name))
+                }
+                None => (
+                    shader::blender::rebuild_script(),
+                    "rebuilds every Sculta material of an imported .glb".to_string(),
+                ),
+            };
+            write_out(path, py.as_bytes())?;
+            Ok(ToolOk::text(format!(
+                "OK wrote '{path}': {what} as editable nodes. In Blender: Scripting tab > Open > Run Script. (.blend exports already do this.)"
+            )))
+        }
+        other => Err(format!(
+            "ERR: shader: unknown action '{other}' (valid: list, reference, print, preview, bake, blender)"
         )),
     }
 }
@@ -1210,10 +1333,63 @@ mod tests {
             ("inspect", json!({ "part": "d", "lint": false })),
             ("inspect", json!({ "topic": "uv" })),
             ("tx", json!({ "action": "checkpoint", "tag": "t" })),
+            ("shader", json!({ "action": "blender", "graph": "wood", "out": tmp.join("w.py"), "seed": 2, "size": 16, "tile": 1.5 })),
         ] {
             let r = handle_tool_call(&mut scene, tool, &args);
             assert!(!r.is_error, "{tool} {args}: {}", r.text);
         }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn shader_tool_lists_previews_bakes_and_writes_blender_scripts() {
+        let mut scene = Scene::new();
+        let tmp = std::env::temp_dir().join(format!("sculta-mcp-shader-{}", std::process::id()));
+
+        let list = handle_tool_call(&mut scene, "shader", &json!({ "action": "list" }));
+        assert!(!list.is_error && list.text.contains("glass:") && list.text.contains("wood:"), "{}", list.text);
+        let reference = handle_tool_call(&mut scene, "shader", &json!({ "action": "reference" }));
+        assert!(reference.text.contains("voronoi"), "{}", reference.text);
+        let print = handle_tool_call(&mut scene, "shader", &json!({ "action": "print", "graph": "marble" }));
+        assert!(print.text.contains("\"nodes\""), "{}", print.text);
+
+        let preview = handle_tool_call(&mut scene, "shader", &json!({ "action": "preview", "graph": "gold", "size": 16 }));
+        assert!(!preview.is_error, "{}", preview.text);
+        assert_eq!(preview.png_blocks.len(), 1);
+        assert!(preview.png_blocks[0].starts_with(b"\x89PNG"));
+
+        let inline = r#"{"nodes":{"n":{"type":"noise","scale":3}},"output":{"base_color":"@n.color","roughness":"@n"}}"#;
+        let prefix = tmp.join("maps/noise");
+        let bake = handle_tool_call(
+            &mut scene,
+            "shader",
+            &json!({ "action": "bake", "graph": inline, "out": prefix, "size": 16 }),
+        );
+        assert!(!bake.is_error, "{}", bake.text);
+        assert!(tmp.join("maps/noise_albedo.png").is_file());
+
+        let py = tmp.join("lava.py");
+        let one = handle_tool_call(&mut scene, "shader", &json!({ "action": "blender", "graph": "lava", "out": py }));
+        assert!(!one.is_error, "{}", one.text);
+        let text = std::fs::read_to_string(&py).expect("script");
+        assert!(text.contains("GRAPH = json.loads(") && !text.contains("__SCULTA_"));
+        let rebuild = tmp.join("rebuild.py");
+        let all = handle_tool_call(&mut scene, "shader", &json!({ "action": "blender", "out": rebuild }));
+        assert!(!all.is_error && all.text.contains("imported .glb"), "{}", all.text);
+        assert!(std::fs::read_to_string(&rebuild).expect("script").contains("GRAPH = None"));
+
+        for (args, want) in [
+            (json!({ "action": "preview" }), "needs 'graph'"),
+            (json!({ "action": "bake", "graph": "wood" }), "needs 'out'"),
+            (json!({ "action": "preview", "graph": "nope" }), "not a preset"),
+            (json!({ "action": "preview", "graph": "wood", "size": 3 }), "'size'"),
+            (json!({ "action": "paint" }), "unknown action"),
+            (json!({ "action": "list", "colour": 1 }), "unknown argument 'colour'"),
+        ] {
+            let r = handle_tool_call(&mut scene, "shader", &args);
+            assert!(r.is_error && r.text.contains(want), "{args}: {}", r.text);
+        }
+        assert!(scene.part_names().is_empty(), "the shader tool never touches the scene");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

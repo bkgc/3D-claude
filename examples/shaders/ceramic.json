@@ -1,0 +1,8 @@
+{
+  "name": "ceramic",
+  "nodes": {
+    "n":   { "type": "noise", "scale": 4, "detail": 3 },
+    "col": { "type": "color_ramp", "fac": "@n", "stops": [[0.3, "#ece7dc"], [0.7, "#f7f4ee"]] }
+  },
+  "output": { "base_color": "@col", "roughness": 0.35, "clearcoat": 0.8, "clearcoat_roughness": 0.05 }
+}

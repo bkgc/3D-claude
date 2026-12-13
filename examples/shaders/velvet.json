@@ -1,0 +1,9 @@
+{
+  "name": "velvet",
+  "nodes": {
+    "n":   { "type": "noise", "scale": 6, "detail": 4 },
+    "col": { "type": "color_ramp", "fac": "@n", "stops": [[0.3, "#3d0a1f"], [0.7, "#5e1430"]] }
+  },
+  "output": { "base_color": "@col", "roughness": 0.9, "specular": 0.2,
+              "sheen_color": "#ff8fb0", "sheen_roughness": 0.3 }
+}

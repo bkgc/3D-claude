@@ -1,0 +1,5 @@
+{
+  "name": "tinted_glass",
+  "output": { "base_color": "#d9f2df", "roughness": 0.02, "transmission": 1.0, "ior": 1.52,
+              "thickness": 0.01, "attenuation_color": "#4fae6b", "attenuation_distance": 0.03 }
+}

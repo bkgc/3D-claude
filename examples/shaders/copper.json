@@ -1,0 +1,9 @@
+{
+  "name": "copper",
+  "nodes": {
+    "n":   { "type": "noise", "scale": 5, "detail": 6, "roughness": 0.6 },
+    "col": { "type": "color_ramp", "fac": "@n", "stops": [[0.35, "#9c5a3c"], [0.6, "#f2b08f"]] },
+    "r":   { "type": "map_range", "value": "@n", "to_min": 0.5, "to_max": 0.25 }
+  },
+  "output": { "base_color": "@col", "metallic": 1.0, "roughness": "@r" }
+}

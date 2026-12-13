@@ -1,0 +1,13 @@
+{
+  "name": "stone_tiles",
+  "nodes": {
+    "t":     { "type": "brick", "scale": 4, "offset": 0, "brick_width": 1, "row_height": 1,
+               "color1": "#6f6a62", "color2": "#9a948a", "mortar": "#2e2b28",
+               "mortar_size": 0.04, "mortar_smooth": 0.2 },
+    "n":     { "type": "noise", "scale": 8, "detail": 6, "roughness": 0.6 },
+    "col":   { "type": "mix", "blend": "soft_light", "fac": 0.8, "a": "@t", "b": "@n" },
+    "solid": { "type": "invert", "color": "@t.fac" },
+    "h":     { "type": "math", "op": "multiply_add", "a": "@n", "b": 0.2, "c": "@solid" }
+  },
+  "output": { "base_color": "@col", "roughness": 0.7, "height": "@h", "bump_strength": 2 }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "wood",
+  "nodes": {
+    "rings":   { "type": "wave", "scale": 1.5, "direction": "x", "profile": "sine",
+                 "distortion": 6, "detail": 4, "detail_scale": 2, "detail_roughness": 0.55 },
+    "stretch": { "type": "mapping", "scale": [12, 1, 1] },
+    "fibres":  { "type": "noise", "vector": "@stretch", "scale": 5, "detail": 6, "roughness": 0.6 },
+    "grain":   { "type": "math", "op": "multiply_add", "a": "@fibres", "b": 0.9, "c": "@rings" },
+    "f":       { "type": "map_range", "value": "@grain", "from_min": 0.4, "from_max": 1.6 },
+    "col":     { "type": "color_ramp", "fac": "@f",
+                 "stops": [[0.0, "#6e4527"], [0.45, "#9c6a3d"], [1.0, "#c5925a"]] },
+    "rough":   { "type": "map_range", "value": "@f", "to_min": 0.65, "to_max": 0.45 }
+  },
+  "output": { "base_color": "@col", "roughness": "@rough", "height": "@f", "bump_strength": 0.25 }
+}
