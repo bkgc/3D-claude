@@ -1,0 +1,17 @@
+# Molino de viento: torre de piedra, techo de madera y aspas que giran.
+# sculta eval --scene examples/animated/windmill.sculta -o windmill.blend
+ground = cyl(4, 0.2, segs=48, z0=-0.2) | shader("grass", size=512, tile=2)
+tower  = cone(1.5, 1.0, 5, segs=24, z0=0) | shader("stone_tiles", size=512, tile=1.2)
+ledge  = cyl(1.15, 0.2, segs=24, z0=5) | shader("wood", size=512, tile=1)
+roof   = cone(1.35, 0.05, 1.6, segs=24, z0=5.2) | shader("wood", size=512, tile=0.8, seed=7)
+door   = box(0.8, 0.2, 1.4, at=(0, -1.42, 0.7)) | shader("wood", size=512, tile=0.6, seed=3)
+window = box(0.5, 0.2, 0.5, at=(0, -1.15, 3.2)) | shader("tinted_glass", size=256)
+
+# Rotor: el buje y las cuatro aspas giran juntos alrededor del eje y del buje.
+hub    = cyl(0.28, 0.5, axis=y, at=(0, -1.35, 5.2)) | shader("rusty_metal", size=512, tile=0.5)
+arms   = box(0.12, 0.08, 2.6, at=(0, 0, 1.4)) | radial(4, axis=y) | move(0, -1.55, 5.2) | shader("wood", size=512, tile=0.7, seed=11)
+sails  = box(0.55, 0.03, 2.1, at=(0.33, 0, 1.6)) | radial(4, axis=y) | move(0, -1.6, 5.2) | shader("fabric", size=512, tile=0.8)
+group("windmill/rotor", ["hub", "arms", "sails"], pivot=(0, -1.4, 5.2))
+group("windmill", ["tower", "ledge", "roof", "door", "window"])
+
+animate("windmill/rotor", preset="spin", axis=y, duration=6)

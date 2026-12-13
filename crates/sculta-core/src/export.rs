@@ -2954,6 +2954,19 @@ pub fn export_mesh_bytes_with_unit(
 /// Locates Blender via `BLENDER_BIN`, then `blender` on `PATH`, and on macOS falls back to
 /// `/Applications/Blender.app/Contents/MacOS/Blender`.
 #[cfg(not(target_arch = "wasm32"))]
+/// Longest animation in a Sculta `.glb`, from `asset.extras.sculta_animation_seconds`.
+fn glb_animation_seconds(glb: &[u8]) -> Option<f64> {
+    if glb.len() < 20 || &glb[0..4] != b"glTF" {
+        return None;
+    }
+    let len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+    let json: serde_json::Value = serde_json::from_slice(glb.get(20..20usize.checked_add(len)?)?).ok()?;
+    json["animations"].as_array().filter(|a| !a.is_empty())?;
+    json["asset"]["extras"]["sculta_animation_seconds"]
+        .as_f64()
+        .filter(|s| s.is_finite() && *s > 0.0)
+}
+
 pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), String> {
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -3009,9 +3022,19 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
         _py_guard = Some(TempFile(tmp_py));
     }
 
+    // Animated scenes play from frame 0, and the last frame stops one short of the first pose
+    // again so a cycle loops without a repeated frame.
+    let anim = glb_animation_seconds(glb_bytes)
+        .map(|secs| {
+            format!(
+                "s = bpy.context.scene; s.frame_start = 0; \
+                 s.frame_end = max(1, round({secs} * s.render.fps / s.render.fps_base) - 1); s.frame_set(0); "
+            )
+        })
+        .unwrap_or_default();
     let py = format!(
         "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); \
-         bpy.ops.import_scene.gltf(filepath={:?}); {rebuild}\
+         bpy.ops.import_scene.gltf(filepath={:?}); {rebuild}{anim}\
          bpy.ops.wm.save_as_mainfile(filepath={:?})",
         tmp_glb.to_string_lossy(),
         abs_out.to_string_lossy()

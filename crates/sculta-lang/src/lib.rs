@@ -181,7 +181,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|seam|between(a,b)|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,tangents,decimate,vcolor,shader) remesh(remesh,bisect,load) scene(group,inst,decal_anchor)"#;
+Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,tangents,decimate,vcolor,shader) remesh(remesh,bisect,load) scene(group,inst,decal_anchor,animate)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -203,6 +203,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "load_solid" => Some("load_solid(\"path.glb\", yup=)"),
         "load" | "import" => Some("load(\"path.glb|obj|stl\", yup=)"),
         "group" => Some("group(\"parent/child\") or group(\"parent/child\", [\"a\", \"b\"])"),
+        "animate" => Some("animate(\"part|group/path\", times=[0,1,...], move=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=[s|(sx,sy,sz),...], interp=\"linear\"|\"step\"|\"ease\", clip=) or animate(\"target\", preset=\"spin\"|\"bob\"|\"swing\"|\"pulse\", axis=z, duration=, amount=)"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
         _ => None,
     }
@@ -251,6 +252,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Automatic O(V) GLB deduplication also collapses identical/translated/rotated/scaled parts into 1 shared glTF mesh automatically.\n\
              - Engine-ready GLB nodes: bare `pivot(\"base\"|\"center\"|\"origin\")` sets every part's origin (geometry is stored relative to it; world placement unchanged); per part `| pivot(\"base\")` or a hinge point `| pivot((x,y,z))` (set last). A scene that uses part pivots keeps one mesh per part (no deduplication).\n\
              - Pass `scene: true` to MCP `export` (or `--scene` in `sculta eval` / `sculta render` / `sculta draw`) to export ALL named parts & instances together (`.glb`/`.blend` hierarchy, `.obj` `o <name>` groups, multi-`<object>` `.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg` previews). Without `--scene`, only the last-modified part exports.\n\
+             - `animate(\"windmill/rotor\", preset=\"spin\", axis=y, duration=4)` or `animate(\"chest/lid\", times=[0,1,2], rot=[(0,0,0),(-100,0,0),(0,0,0)], interp=\"ease\", clip=\"open\")` — keyframe a part, instance set or group: move= adds offsets, rot= turns by Euler XYZ degrees about the node origin (set a pivot: `| pivot((x,y,z))` or group(..., pivot=)), scale= multiplies. Presets spin/bob/swing/pulse take axis=, duration= (s) and amount= (turns, distance, degrees, growth). Tracks with the same clip= form one glTF animation (one Blender action); `--scene` .glb/.blend exports carry them. `animate(\"t\", clear=true)` removes a target's tracks.\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
         ),
         other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene)")),

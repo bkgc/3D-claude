@@ -649,6 +649,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "load_scene" | "load_solid" => 2,
         "load" | "import" => 2,
         "pivot" | "group" => 2,
+        "animate" => 1,
         "smooth" => 3,
         "flat" => 1,
         "between" => 2,
@@ -773,6 +774,7 @@ const CALL_NAMES: &[&str] = &[
     "del",
     "remove",
     "group",
+    "animate",
     "inst",
     "instance",
     "between",
@@ -946,6 +948,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "features" | "facts" => &["part", "p"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
         "group" => &["path", "name", "parts", "children", "pivot"],
+        "animate" => &[
+            "target", "part", "group", "times", "time", "move", "rot", "rotate", "scale", "interp",
+            "clip", "preset", "axis", "duration", "amount", "clear",
+        ],
         "inst" | "instance" => &[
             "part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent",
             "name",
@@ -1114,6 +1120,145 @@ fn is_inplace_refinement_op(name: &str) -> bool {
 }
 
 impl<'a> Parser<'a> {
+    /// `animate(target, times=[...], move=/rot=/scale=[...], interp=, clip=)` or
+    /// `animate(target, preset="spin"|"bob"|"swing"|"pulse", axis=, duration=, amount=)`.
+    fn eval_animate(
+        &mut self,
+        pos: &[Val],
+        kw: &HashMap<String, Val>,
+        ctx: &str,
+    ) -> Result<Val, String> {
+        use sculta_core::animation::{preset_keys, AnimPath, AnimTrack, Interp, PresetSpec};
+        let target_val = pos
+            .first()
+            .or_else(|| kw.get("target"))
+            .or_else(|| kw.get("part"))
+            .or_else(|| kw.get("group"))
+            .ok_or(format!(
+                "{ctx}: missing target: a part name, instance name or group path in quotes, e.g. animate(\"windmill/rotor\", preset=\"spin\")"
+            ))?;
+        if matches!(target_val, Val::Mesh(_)) {
+            return Err(format!(
+                "{ctx}: give the target's name in quotes (animate(\"lid\", ...)), not the mesh itself"
+            ));
+        }
+        let target = target_val.as_str(ctx)?.to_string();
+        if let Some(v) = kw.get("clear") {
+            if v.as_bool(ctx)? {
+                let n = self.scene.clear_animations(Some(&target));
+                return Ok(Val::Num(n as f64));
+            }
+        }
+        let clip = match kw.get("clip") {
+            Some(v) => v.as_str(ctx)?.trim().to_string(),
+            None => "Animation".to_string(),
+        };
+        let interp_kw = kw
+            .get("interp")
+            .map(|v| v.as_str(ctx).and_then(|s| Interp::parse(s).map_err(|e| format!("{ctx}: {e}"))))
+            .transpose()?;
+        let mut tracks: Vec<AnimTrack> = Vec::new();
+        if let Some(p) = kw.get("preset") {
+            let name = p.as_str(ctx)?;
+            if ["times", "time", "move", "rot", "rotate", "scale"].iter().any(|k| kw.contains_key(*k)) {
+                return Err(format!("{ctx}: use either preset= or times= with move=/rot=/scale=, not both"));
+            }
+            let lower = name.trim().to_ascii_lowercase();
+            let default_axis = if matches!(lower.as_str(), "swing" | "balancear") { 0 } else { 2 };
+            let axis = match kw.get("axis") {
+                Some(v) => match v.as_str(ctx)?.trim().to_ascii_lowercase().as_str() {
+                    "x" => 0,
+                    "y" => 1,
+                    "z" => 2,
+                    other => return Err(format!("{ctx}: axis must be x, y or z, got '{other}'")),
+                },
+                None => default_axis,
+            };
+            let duration = kw.get("duration").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(match lower.as_str() {
+                "spin" | "girar" => 4.0,
+                "pulse" | "latir" => 1.0,
+                _ => 2.0,
+            });
+            let amount = kw.get("amount").map(|v| v.as_num(ctx)).transpose()?;
+            let (path, times, values, interp) = preset_keys(
+                name,
+                PresetSpec { axis, duration, amount },
+                self.scene.unit.meters_per_unit(),
+            )
+            .map_err(|e| format!("{ctx}: {e}"))?;
+            tracks.push(AnimTrack {
+                clip,
+                target: target.clone(),
+                path,
+                times,
+                values,
+                interp: interp_kw.unwrap_or(interp),
+            });
+        } else {
+            for k in ["duration", "amount", "axis"] {
+                if kw.contains_key(k) {
+                    return Err(format!("{ctx}: {k}= goes with preset=; with times= give the keys directly"));
+                }
+            }
+            let times_val = kw.get("times").or_else(|| kw.get("time")).ok_or(format!(
+                "{ctx}: give times=[...] in seconds with move=, rot= or scale= keys, or a preset= ({})",
+                sculta_core::animation::PRESETS.join(", ")
+            ))?;
+            let times: Vec<f64> = match times_val {
+                Val::List(items) => items.iter().map(|v| v.as_num(ctx)).collect::<Result<_, _>>()?,
+                v => vec![v.as_num(ctx)?],
+            };
+            let keys = |v: &Val, path: AnimPath| -> Result<Vec<Vec3>, String> {
+                match v {
+                    // A list of plain numbers: uniform scale factors, or one point when there are three.
+                    Val::List(items) if path == AnimPath::Scale && items.iter().all(|i| matches!(i, Val::Num(_))) => {
+                        items.iter().map(|i| i.as_num(ctx).map(|s| Vec3::new(s, s, s))).collect()
+                    }
+                    Val::Num(n) if path == AnimPath::Scale => Ok(vec![Vec3::new(*n, *n, *n)]),
+                    Val::List(items) if items.len() == times.len() && items.iter().all(|i| matches!(i, Val::List(_))) => {
+                        items.iter().map(|i| i.as_vec3(ctx)).collect()
+                    }
+                    other => other.as_vec3_list(ctx),
+                }
+            };
+            for (path, names) in [
+                (AnimPath::Move, &["move"][..]),
+                (AnimPath::Rot, &["rot", "rotate"][..]),
+                (AnimPath::Scale, &["scale"][..]),
+            ] {
+                if let Some(v) = names.iter().find_map(|n| kw.get(*n)) {
+                    tracks.push(AnimTrack {
+                        clip: clip.clone(),
+                        target: target.clone(),
+                        path,
+                        times: times.clone(),
+                        values: keys(v, path)?,
+                        interp: interp_kw.unwrap_or(Interp::Linear),
+                    });
+                }
+            }
+            if tracks.is_empty() {
+                return Err(format!("{ctx}: give at least one of move=, rot= or scale= with times="));
+            }
+        }
+        let rotates = tracks.iter().any(|t| t.path != AnimPath::Move);
+        let n = tracks.len();
+        for t in tracks {
+            self.scene.set_animation(t).map_err(|e| format!("{ctx}: {e}"))?;
+        }
+        if rotates && self.scene.animation_origin_is_world(&target) {
+            let fix = if self.scene.part_names().contains(&target) {
+                format!("`{target} = {target} | pivot(\"center\")` or a hinge point `| pivot((x, y, z))`")
+            } else {
+                format!("`group(\"{target}\", [...], pivot=\"center\")` or a hinge point pivot=(x, y, z)")
+            };
+            self.scene.push_note(format!(
+                "animate '{target}': it turns and scales about its origin, which is the world origin; give it a pivot to turn it in place: {fix}"
+            ));
+        }
+        Ok(Val::Num(n as f64))
+    }
+
     fn enter(&mut self) -> Result<(), String> {
         self.depth += 1;
         if self.depth > MAX_PARSE_DEPTH {
@@ -2548,6 +2693,7 @@ impl<'a> Parser<'a> {
                 }
                 return Ok(Val::Bool(true));
             }
+            "animate" => return self.eval_animate(&pos, &kw, &ctx),
             "group" => {
                 let path = pos
                     .first()

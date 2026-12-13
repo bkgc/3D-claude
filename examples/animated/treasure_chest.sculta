@@ -1,0 +1,20 @@
+# Cofre del tesoro: la tapa se abre sobre su bisagra y una gema flota y gira dentro.
+# sculta eval --scene examples/animated/treasure_chest.sculta -o treasure_chest.blend
+floor  = box(2.2, 2.2, 0.1, z0=-0.1) | shader("stone_tiles", size=512, tile=1)
+body   = box(1.2, 0.8, 0.6, z0=0) | shell(0.05, open_top=true) | shader("wood", size=512, tile=0.35)
+bands  = box(1.24, 0.84, 0.06, at=[(0, 0, 0.12), (0, 0, 0.5)]) | cut(box(1.14, 0.74, 0.2, at=(0, 0, 0.3))) | shader("gold", size=256)
+coins  = cyl(0.05, 0.012, segs=16, at=[(-0.3 + 0.12 * (i % 6), -0.2 + 0.1 * floor(i / 6), 0.06 + 0.012 * (i % 3)) for i in range(30)]) | shader("gold", size=256, seed=2)
+
+# Tapa: media caña de madera con un borde de oro; gira sobre la bisagra del borde trasero.
+lid    = cyl(0.4, 1.2, axis=x, segs=32, at=(0, 0, 0.6)) | cut(box(1.4, 1, 0.5, at=(0, 0, 0.35))) | shader("wood", size=512, tile=0.35, seed=5)
+trim   = cyl(0.42, 0.06, axis=x, segs=32, at=[(-0.5, 0, 0.6), (0.5, 0, 0.6)]) | cut(box(1.4, 1, 0.5, at=(0, 0, 0.35))) | shader("gold", size=256)
+lock   = box(0.14, 0.06, 0.16, at=(0, -0.42, 0.56)) | shader("brushed_steel", size=256)
+group("chest/lid", ["lid", "trim", "lock"], pivot=(0, 0.4, 0.6))
+group("chest", ["body", "bands", "coins"])
+
+# Gema: octaedro de lava brillante que flota y gira.
+gem    = icosphere(0.12, subdiv=0) | scale(1, 1, 1.5) | move(0, 0, 0.45) | shader("lava", size=256) | pivot("center")
+
+animate("chest/lid", times=[0, 1, 2.5, 3.5, 4], rot=[(0, 0, 0), (-105, 0, 0), (-105, 0, 0), (0, 0, 0), (0, 0, 0)], interp="ease")
+animate("gem", times=[0, 1, 2, 3, 4], move=[(0, 0, 0), (0, 0, 0.45), (0, 0, 0.55), (0, 0, 0.45), (0, 0, 0)], interp="ease")
+animate("gem", times=[0, 4], rot=[(0, 0, 0), (0, 0, 360)])
