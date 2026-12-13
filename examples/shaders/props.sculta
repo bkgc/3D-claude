@@ -1,0 +1,7 @@
+# Props for a game level, each with a baked procedural material.
+# sculta eval --scene examples/shaders/props.sculta -o props.glb
+crate  = box(1, 1, 1) | bevel(all, 0.03) | shader("wood", size=512)
+barrel = cylinder(0.4, 1.1) | move(1.6, 0, 0) | shader("rusty_metal", size=512, tile=0.8)
+wall   = box(4, 0.3, 2) | move(0, 2, 0) | shader("bricks", size=512, tile=1.0)
+floor  = box(6, 6, 0.1) | move(0, 0, -0.6) | shader("stone_tiles", size=512, tile=2.0)
+rock   = sphere(0.5) | move(-1.6, 0, 0) | shader("rock", size=512)

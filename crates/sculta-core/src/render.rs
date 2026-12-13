@@ -1191,8 +1191,9 @@ fn render_framebuffer(
                     raw_a
                 };
                 let em_s = mat.emissive_strength.max(0.0);
+                let tint = mat.tex_preview_color.unwrap_or([1.0; 3]);
                 (
-                    [mat.color[0], mat.color[1], mat.color[2]],
+                    [mat.color[0] * tint[0], mat.color[1] * tint[1], mat.color[2] * tint[2]],
                     [mat.emissive[0] * em_s, mat.emissive[1] * em_s, mat.emissive[2] * em_s],
                     eff_a,
                     mat.double_sided,

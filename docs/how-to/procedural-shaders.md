@@ -49,6 +49,41 @@ usarlos con tiling en Unity.
    (deja **Source = Metallic Alpha**).
 4. Si hay `*_emission.png`, actívalo en **Emission**.
 
+## Aplicar un shader a un modelo y exportar `.glb`
+
+En un script Sculta-Pipe, `| shader(...)` hornea el shader y lo pone como material del objeto.
+El `.glb` exportado ya lleva las texturas (color, metallic-roughness, normal y emisión), las UVs
+y las tangentes, así que Unity lo importa texturizado sin pasos extra.
+
+```text
+crate  = box(1, 1, 1) | bevel(all, 0.03) | shader("wood", size=512)
+barrel = cylinder(0.4, 1.1) | move(1.6, 0, 0) | shader("rusty_metal", size=512, tile=0.8)
+floor  = box(6, 6, 0.1) | move(0, 0, -0.6) | shader("stone_tiles", tile=2.0)
+```
+
+```bash
+sculta eval --scene examples/shaders/props.sculta -o props.glb
+```
+
+![Escena de ejemplo exportada a glb con texturas procedurales](../images/shaders/props_glb.png)
+
+| Argumento | Por defecto | Qué hace |
+| --- | --- | --- |
+| primer argumento / `preset=` / `file=` / `src=` | (obligatorio) | Nombre de un preset, ruta a un `.json`, o el grafo JSON entre comillas simples: `shader('{"nodes":{...}}')` |
+| `size` | el del grafo (máx. 2048) | Resolución en píxeles de cada mapa (8 a 2048) |
+| `tile` | 1 metro | Tamaño en unidades del modelo que cubre una repetición de la textura |
+| `faces` | todas | Selector de caras, igual que en `mat(...)`, por ejemplo `faces="top"` |
+| `name` | nombre del shader | Nombre del material en el `.glb` |
+| `seed`, `bump` | los del grafo | Cambian la semilla del ruido y la fuerza del relieve |
+
+Si las caras ya tienen UVs (por ejemplo después de `| unwrap()`), se respetan. Si no, Sculta usa
+una proyección en caja: cada cara toma la textura desde el eje al que más mira.
+
+En Unity, importa el `.glb` con el paquete **glTFast** (`com.unity.cloud.gltfast`) y arrástralo a
+la escena. Los materiales salen con sus texturas asignadas.
+
+Limitación actual: la salida `alpha` del grafo no se convierte en transparencia en el `.glb`.
+
 ## Formato del grafo
 
 ```json
