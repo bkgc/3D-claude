@@ -2949,10 +2949,6 @@ pub fn export_mesh_bytes_with_unit(
     }
 }
 
-/// Convert glTF 2.0 binary (`.glb`) bytes into a native Blender `.blend` file via Blender CLI.
-///
-/// Locates Blender via `BLENDER_BIN`, then `blender` on `PATH`, and on macOS falls back to
-/// `/Applications/Blender.app/Contents/MacOS/Blender`.
 #[cfg(not(target_arch = "wasm32"))]
 /// Longest animation in a Sculta `.glb`, from `asset.extras.sculta_animation_seconds`.
 fn glb_animation_seconds(glb: &[u8]) -> Option<f64> {
@@ -2967,6 +2963,11 @@ fn glb_animation_seconds(glb: &[u8]) -> Option<f64> {
         .filter(|s| s.is_finite() && *s > 0.0)
 }
 
+/// Convert glTF 2.0 binary (`.glb`) bytes into a native Blender `.blend` file via Blender CLI.
+///
+/// Locates Blender via `BLENDER_BIN`, then `blender` on `PATH`, and on macOS falls back to
+/// `/Applications/Blender.app/Contents/MacOS/Blender`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), String> {
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
