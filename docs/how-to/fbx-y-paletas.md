@@ -90,6 +90,28 @@ del mismo estilo en Unity, Godot o Blender.
   (y las interpolan en las caras que cortan).
 - Los bordes redondeados (`bevel`) y las formas simples dan el aspecto de los packs low poly.
 
+## Variantes animadas
+
+Los modelos cargados con `load()` se animan igual que cualquier pieza: `pivot()` pone el punto de
+giro (por ejemplo en la base, para que un mueble se meza apoyado en el suelo) y `animate()` crea
+un clip con nombre, con un preset (`spin`, `bob`, `swing`, `pulse`) o con keyframes. Se pueden
+combinar con `recolor`, con un `shader(...)` en lugar de la paleta y con `subsurf(...)` para
+redondear el modelo sin perder la textura.
+
+```text
+mecedora = load("chair_C.fbx") | recolor(from="#619ecf", to="#8e5bb5") | pivot("base")
+animate("mecedora", clip="mecer", times=[0, 1, 2], rot=[(7, 0, 0), (-7, 0, 0), (7, 0, 0)], interp="ease")
+
+almohada = load("pillow_A.fbx") | shader("velvet", size=256) | subsurf(2) | pivot("base")
+animate("almohada", clip="rebotar", times=[0, 0.5, 1], move=[(0, 0, 0), (0, 0, 0.45), (0, 0, 0)])
+```
+
+Cada clip llega como animación al `.glb` (Unity, Godot) y como acción al `.blend`. La escena
+completa, con ocho muebles, está en
+[examples/kaykit/sala_animada.sculta](../../examples/kaykit/sala_animada.sculta).
+
+![Sala animada con muebles de KayKit](../images/fbx/sala_animada.gif)
+
 ## Colores de la paleta KayKit Furniture Bits
 
 Colores del centro de cada franja de `furniturebits_texture.png`, para usar en `from=` y `color=`:

@@ -67,12 +67,20 @@ pub enum LiveMod {
         op: &'static str,
         cutters: Vec<PolyMesh>,
     },
+    /// Blender `SUBSURF` (Catmull-Clark, "Use Limit Surface" off, "UV Smooth: None",
+    /// "Boundary Smooth: All") with crease 1 on `creases`, given as vertex pairs of the mesh
+    /// the modifier runs on.
+    Subsurf {
+        levels: u32,
+        render_levels: u32,
+        creases: Vec<(usize, usize)>,
+    },
 }
 
 impl LiveMod {
     /// Whether the modifier keeps the vertex list (so vertex-indexed data still lines up).
     pub fn keeps_vertices(&self) -> bool {
-        !matches!(self, LiveMod::Boolean { .. })
+        !matches!(self, LiveMod::Boolean { .. } | LiveMod::Subsurf { .. })
     }
 }
 
@@ -106,11 +114,15 @@ pub fn push_live(
     out: &mut PolyMesh,
 ) {
     let mut stack = match prior {
-        // Smooth depends on the topology and displace on per-vertex coordinates, and Blender's
-        // boolean output differs from Sculta's in both, so they start after a boolean afresh.
+        // Smooth and subdivision depend on the topology (subdivision's creases name vertices)
+        // and displace on per-vertex coordinates, and Blender's boolean output differs from
+        // Sculta's in both, so they start after a boolean or a subdivision afresh.
         Some(s)
             if !needs_fresh_base
-                && (!matches!(m, LiveMod::Displace { .. } | LiveMod::Smooth { .. })
+                && (!matches!(
+                    m,
+                    LiveMod::Displace { .. } | LiveMod::Smooth { .. } | LiveMod::Subsurf { .. }
+                )
                     || s.mods.iter().all(LiveMod::keeps_vertices)) =>
         {
             s
@@ -541,7 +553,7 @@ pub fn transform_stack(stack: &LiveStack, sim: &Similarity) -> Option<LiveStack>
                 *size *= sim.scale;
                 *f = frame(f);
             }
-            LiveMod::Smooth { .. } => {}
+            LiveMod::Smooth { .. } | LiveMod::Subsurf { .. } => {}
             LiveMod::Displace { strength, .. } => *strength *= sim.scale,
             LiveMod::Boolean { cutters, .. } => {
                 for c in cutters {
@@ -619,6 +631,10 @@ pub fn blend_live_json(
             }),
             LiveMod::Boolean { op, cutters } => json!({
                 "type": "BOOLEAN", "op": op, "cutters": cutters.iter().map(&mut mesh_json).collect::<Vec<_>>(),
+            }),
+            LiveMod::Subsurf { levels, render_levels, creases } => json!({
+                "type": "SUBSURF", "levels": levels, "render_levels": render_levels,
+                "creases": creases.iter().map(|&(a, b)| [a, b]).collect::<Vec<_>>(),
             }),
         })
         .collect();

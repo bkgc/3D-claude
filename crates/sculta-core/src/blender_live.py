@@ -2,7 +2,7 @@
 """Rebuild Sculta's live modifier stacks as real Blender modifiers.
 
 Sculta applies every operation at once. For the parts whose last operations Blender can replay
-(simple deform, cast, smooth, displace and booleans), the .blend export gives the object the mesh
+(simple deform, cast, smooth, displace, subdivision surface and booleans), the .blend export gives the object the mesh
 from before those operations and adds them as editable modifiers, so the object still looks the
 same and every setting can be changed afterwards. Deformations get an empty as their origin,
 parented to the object; boolean cutters become wireframe objects in the "Sculta cutters"
@@ -62,8 +62,8 @@ def _mesh(name, spec, ob, colors):
             if not fuv:
                 continue
             for li, uv in zip(poly.loop_indices, fuv):
-                # glTF V points down, Blender's up.
-                layer.data[li].uv = (uv[0], 1.0 - uv[1])
+                # Sculta's V already points up, as Blender's does (the GLB writer flips it).
+                layer.data[li].uv = (uv[0], uv[1])
     angle = spec.get("smooth_angle")
     if angle is None:
         me.polygons.foreach_set("use_smooth", [False] * len(me.polygons))
@@ -140,7 +140,7 @@ def build_part(part):
     if old.users == 0:
         bpy.data.meshes.remove(old)
     dims = max(ob.dimensions) if max(ob.dimensions) > 0 else 1.0
-    n = {"SIMPLE_DEFORM": 0, "CAST": 0, "SMOOTH": 0, "DISPLACE": 0, "BOOLEAN": 0}
+    n = {"SIMPLE_DEFORM": 0, "CAST": 0, "SMOOTH": 0, "DISPLACE": 0, "BOOLEAN": 0, "SUBSURF": 0}
     for spec in part["mods"]:
         kind = spec["type"]
         n[kind] += 1
@@ -211,6 +211,29 @@ def build_part(part):
                     sub.objects.link(co)
                 md.operand_type = "COLLECTION"
                 md.collection = sub
+        elif kind == "SUBSURF":
+            creases = {(min(a, b), max(a, b)) for a, b in spec["creases"]}
+            values = [0.0] * len(me.edges)
+            for e in me.edges:
+                a, b = e.vertices
+                if (min(a, b), max(a, b)) in creases:
+                    values[e.index] = 1.0
+            if creases:
+                attr = me.attributes.get("crease_edge") or me.attributes.new("crease_edge", "FLOAT", "EDGE")
+                attr.data.foreach_set("value", values)
+            if part["base"].get("smooth_angle") is not None and "sharp_edge" in me.attributes:
+                # Sculta smooths the subdivided mesh by angle, where only the creases stay
+                # sharp; marking the base's sharp corners instead would carry facets through.
+                me.attributes["sharp_edge"].data.foreach_set("value", [v > 0.0 for v in values])
+            md = ob.modifiers.new("Subdivision" if k == 1 else f"Subdivision {k}", "SUBSURF")
+            md.subdivision_type = "CATMULL_CLARK"
+            md.levels = spec["levels"]
+            md.render_levels = spec["render_levels"]
+            # Sculta subdivides exactly (no limit surface), keeps UVs linear and smooths borders.
+            md.use_limit_surface = False
+            md.uv_smooth = "NONE"
+            md.boundary_smooth = "ALL"
+            md.use_creases = True
     return True
 
 

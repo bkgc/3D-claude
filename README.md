@@ -111,8 +111,9 @@ Ejemplos: [examples/characters/](examples/characters/) (caballero, mago, aldeano
 ### Modificadores y booleanos al estilo de Blender
 
 `deform(...)` dobla, tuerce, afila, estira, aplica cast, suaviza y desplaza con la altura de un
-shader. `boolean(...)` une, resta o intersecta. Al exportar a `.blend`, las piezas llegan con los
-modificadores vivos, para seguir ajustándolos en Blender.
+shader. `subsurf(...)` subdivide como el Subdivision Surface de Blender. `boolean(...)` une, resta
+o intersecta. Al exportar a `.blend`, las piezas llegan con los modificadores vivos, para seguir
+ajustándolos en Blender.
 
 ```text
 jarron = cyl(0.5, 1.6, segs=6)
@@ -134,6 +135,26 @@ Boolean (los cortadores quedan en la colección `Sculta cutters`) y `roca` con u
 
 ![Modelos con modificadores](docs/images/modifiers/montage.png)
 
+#### Subdivision Surface
+
+`subsurf(niveles)` redondea con Catmull-Clark. `crease=` deja marcados los bordes con ese ángulo
+o más, como Crease 1 en Blender, y `render_levels=` fija los niveles al renderizar. Las UV se
+conservan, así que también sirve con texturas de paleta.
+
+```text
+cubo_suave = box(1, 1, 1, z0=0) | subsurf(2) | smooth(60)
+lata       = cyl(0.5, 1, segs=8, z0=0) | subsurf(2, crease=60) | smooth(60)
+taza       = cyl(0.45, 0.8, segs=12, z0=0) | shell(0.06) | subsurf(2, crease=60, render_levels=3)
+almohada   = box(1.1, 0.8, 0.35, z0=0) | deform("cast", "sphere", 0.3) | subsurf(2)
+```
+
+En Blender cada pieza llega con su modificador Subdivision y los bordes marcados; la malla que
+Blender evalúa coincide vértice a vértice con la de Sculta.
+
+![Cubo, cubo subdividido, lata con bordes marcados, taza y almohada](docs/images/modifiers/subdivision.png)
+
+Ejemplo: [examples/modifiers/subdivision.sculta](examples/modifiers/subdivision.sculta).
+
 Guía: [docs/how-to/modifiers.md](docs/how-to/modifiers.md).
 Ejemplos: [examples/modifiers/](examples/modifiers/).
 
@@ -148,6 +169,7 @@ paleta, para que combinen con los originales.
 cd examples/kaykit
 sculta eval --no-strict --scene variantes.sculta -o variantes.glb        # o .blend para seguir en Blender
 sculta eval --no-strict --scene nuevos_modelos.sculta -o nuevos_modelos.glb
+sculta eval --no-strict --scene sala_animada.sculta -o sala_animada.glb  # con animaciones
 ```
 
 Los modelos de juego vienen abiertos (no son sólidos cerrados), por eso se usa `--no-strict`.
@@ -189,6 +211,32 @@ Los nombres que empiezan con `_` son piezas auxiliares y no se exportan solas. A
 `add`, cada una conserva su textura.
 
 ![Modelos nuevos junto a una silla original de KayKit](docs/images/fbx/nuevos_modelos.png)
+
+#### Variantes animadas
+
+Muebles del pack con colores nuevos, materiales procedurales, subdivisión y una animación propia
+cada uno, todo en [examples/kaykit/sala_animada.sculta](examples/kaykit/sala_animada.sculta).
+Cada clip llega al `.glb` como animación y al `.blend` como acción.
+
+![Sala animada con muebles de KayKit](docs/images/fbx/sala_animada.gif)
+
+| | Mueble | Cambio | Animación (clip) |
+|---|---|---|---|
+| <img src="docs/images/fbx/animadas/mecedora.png" width="120"> | Mecedora (`chair_C`) | Cojín morado con `recolor` | Se mece apoyada en el suelo (`mecer`) |
+| <img src="docs/images/fbx/animadas/lampara.png" width="120"> | Lámpara de mesa | Base dorada y pantalla amarilla | Late como si se encendiera (`brillar`) |
+| <img src="docs/images/fbx/animadas/cactus.png" width="120"> | Cactus | Maceta azul y `subsurf(1, crease=40)` | Baila de lado a lado (`bailar`) |
+| <img src="docs/images/fbx/animadas/libro.png" width="120"> | Libro | Tapas rojas, sobre una mesa de mármol | Flota y gira, como un objeto mágico (`flotar`) |
+| <img src="docs/images/fbx/animadas/cofre.png" width="120"> | Cofre mímico | Madera procedural con `shader("wood")` | Salta y se aplasta al caer (`saltar`) |
+| <img src="docs/images/fbx/animadas/almohada.png" width="120"> | Almohada | Terciopelo con `shader("velvet")` y `subsurf(2)` | Rebota (`rebotar`) |
+| <img src="docs/images/fbx/animadas/cuadro.png" width="120"> | Cuadro | Marco de oro con `shader("gold")` | Se tambalea (`tambalear`) |
+| <img src="docs/images/fbx/animadas/lampara_pie.png" width="120"> | Lámpara de pie | Pantalla verde | Se balancea con la brisa (`brisa`) |
+
+```text
+cofre = load("cabinet_small.fbx") | shader("wood", size=256) | pivot("base")
+animate("cofre", clip="saltar", times=[0, 0.2, 0.5, 0.8, 1], interp="ease",
+        move=[(0, 0, 0), (0, 0, 0), (0, 0, 0.45), (0, 0, 0), (0, 0, 0)],
+        scale=[(1, 1, 1), (1.12, 1.12, 0.82), (0.94, 0.94, 1.1), (1.1, 1.1, 0.86), (1, 1, 1)])
+```
 
 Guía: [docs/how-to/fbx-y-paletas.md](docs/how-to/fbx-y-paletas.md).
 Ejemplos: [examples/kaykit/](examples/kaykit/) (modelos de KayKit Furniture Bits, CC0, Kay Lousberg).

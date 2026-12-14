@@ -2600,32 +2600,83 @@ pub fn subsurf_catmull_clark(mesh: &PolyMesh, levels: usize, op_id: u32) -> Poly
 }
 
 /// Crease-aware Catmull-Clark subdivision: when `crease_deg` is `Some(deg)` (e.g. `Some(55.0)`),
-/// edges with dihedral angle >= `deg` act as sharp Hoppe/DeRose semi-sharp creases (preventing
-/// rim/dimension shrinkage on bowls, housings, and mechanical solids).
+/// edges of the input with a dihedral angle >= `deg` stay infinitely sharp (DeRose creases) at
+/// every level, preventing rim/dimension shrinkage on bowls, housings, and mechanical solids.
 pub fn subsurf_catmull_clark_creased(
     mesh: &PolyMesh,
     levels: usize,
     crease_deg: Option<f64>,
     op_id: u32,
 ) -> PolyMesh {
-    let cos_thresh = crease_deg.map(|d| d.to_radians().cos());
+    let crease = crease_deg.map(|d| crease_edges_by_angle(mesh, d)).unwrap_or_default();
+    subsurf_with_creases(mesh, levels, &crease, op_id)
+}
+
+/// Edges (as sorted vertex pairs) shared by two faces that meet at `deg` degrees or more.
+pub fn crease_edges_by_angle(mesh: &PolyMesh, deg: f64) -> Vec<(usize, usize)> {
+    let cos = deg.to_radians().cos();
+    let normals: Vec<Vec3> = (0..mesh.faces.len()).map(|fi| mesh.face_normal(fi)).collect();
+    let mut halves: Vec<(u64, usize)> = Vec::new();
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let k = f.verts.len();
+        for i in 0..k {
+            let (a, b) = (f.verts[i], f.verts[(i + 1) % k]);
+            if a != b {
+                let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+                halves.push((((lo as u64) << 32) | hi as u64, fi));
+            }
+        }
+    }
+    halves.sort_unstable();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < halves.len() {
+        let mut j = i + 1;
+        while j < halves.len() && halves[j].0 == halves[i].0 {
+            j += 1;
+        }
+        if j - i == 2 && normals[halves[i].1].dot(normals[halves[i + 1].1]) < cos {
+            let key = halves[i].0;
+            out.push(((key >> 32) as usize, (key & 0xFFFF_FFFF) as usize));
+        }
+        i = j;
+    }
+    out
+}
+
+/// Blender-style Subdivision Surface (Catmull-Clark, `levels` times, at most 4): `crease` edges
+/// of the input (vertex pairs) stay infinitely sharp at every level, like Blender edges with
+/// crease 1; open borders follow Blender's "Boundary Smooth: All"; UVs and vertex colours are
+/// interpolated linearly ("UV Smooth: None"). The vertex positions are those of Blender's
+/// modifier with "Use Limit Surface" off.
+pub fn subsurf_with_creases(
+    mesh: &PolyMesh,
+    levels: usize,
+    crease: &[(usize, usize)],
+    op_id: u32,
+) -> PolyMesh {
+    let mut keys: Vec<u64> = crease
+        .iter()
+        .map(|&(a, b)| {
+            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+            ((lo as u64) << 32) | hi as u64
+        })
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
     let mut curr = mesh.clone();
     for _ in 0..levels.min(4) {
-        curr = catmull_clark_step(&curr, cos_thresh, op_id);
+        let (next, child) = catmull_clark_step(&curr, &keys, op_id);
+        curr = next;
+        keys = child;
     }
     curr
 }
 
 /// Zero-HashMap, sort-based Catmull-Clark subdivision step (with optional sharp-crease preservation).
-fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> PolyMesh {
+fn catmull_clark_step(mesh: &PolyMesh, crease: &[u64], op_id: u32) -> (PolyMesh, Vec<u64>) {
     let n_verts = mesh.verts.len();
     let n_faces = mesh.faces.len();
-
-    let face_normals: Vec<Vec3> = if crease_cos.is_some() {
-        (0..n_faces).map(|fi| mesh.face_normal(fi)).collect()
-    } else {
-        Vec::new()
-    };
 
     // 1. Face points & vertex-face accumulation in a single pass
     let mut face_pts: Vec<Vec3> = Vec::with_capacity(n_faces);
@@ -2673,6 +2724,8 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
     let mut v_bnd_cnt = vec![0u32; n_verts];
 
     let mut corner_edge: Vec<u32> = vec![u32::MAX; total_corners];
+    // Creased edges as (u, v, edge id): their halves stay creased at the next level.
+    let mut crease_edges: Vec<(usize, usize, u32)> = Vec::new();
     let mut edge_pts: Vec<Vec3> = Vec::with_capacity(half_edges.len() / 2 + 1);
 
     let mut i = 0;
@@ -2687,17 +2740,7 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
         }
         let run = j - i;
         let mid = (mesh.verts[u] + mesh.verts[v]) * 0.5;
-        let is_sharp_crease = if run == 2 {
-            if let Some(ct) = crease_cos {
-                let f0 = half_edges[i].1 as usize;
-                let f1 = half_edges[i + 1].1 as usize;
-                face_normals[f0].dot(face_normals[f1]) < ct
-            } else {
-                false
-            }
-        } else {
-            true
-        };
+        let is_sharp_crease = run != 2 || crease.binary_search(&key).is_ok();
         let ep = if run == 2 && !is_sharp_crease {
             (mesh.verts[u]
                 + mesh.verts[v]
@@ -2709,6 +2752,9 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
         };
         let edge_id = edge_pts.len() as u32;
         edge_pts.push(ep);
+        if run == 2 && is_sharp_crease {
+            crease_edges.push((u, v, edge_id));
+        }
         for item in &half_edges[i..j] {
             corner_edge[item.2 as usize] = edge_id;
         }
@@ -2740,14 +2786,13 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
     // 3. Updated original vertices at indices 0..n_verts (DeRose crease/corner rules!)
     for vi in 0..n_verts {
         let p = mesh.verts[vi];
+        // A single crease edge (a dart) uses the smooth rule, as in OpenSubdiv and Blender.
         let np = if v_bnd_cnt[vi] >= 3 {
             // Sharp corner (3+ crease edges meet): pin exact vertex position!
             p
         } else if v_bnd_cnt[vi] == 2 {
             // Smooth crease curve: (6*P + v_prev + v_next)/8 = 0.5*P + 0.25*(mid0 + mid1)
             v_bnd_sum[vi] * 0.25 + p * 0.5
-        } else if v_bnd_cnt[vi] == 1 {
-            (v_bnd_sum[vi] + p) * 0.5
         } else if v_face_cnt[vi] > 0 && v_edge_cnt[vi] == v_face_cnt[vi] {
             let n = v_face_cnt[vi] as f64;
             let inv_n = 1.0 / n;
@@ -2784,11 +2829,49 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
             let mut nf = Face::new(smallvec![v_curr, e_next, fp_idx, e_prev], f.lineage, op_id);
             nf.tags = f.tags.clone();
             nf.mat_id = f.mat_id;
+            // Texture coordinates and colours follow the face linearly (Blender's
+            // "UV Smooth: None"), so palette textures keep their swatches.
+            if f.uvs.len() == k {
+                nf.uvs = split_corner(&f.uvs, ci, |a, b, t| {
+                    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+                });
+            }
+            if f.colors.len() == k {
+                nf.colors = split_corner(&f.colors, ci, |a, b, t| {
+                    std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t)
+                });
+            }
             out.faces.push(nf);
         }
     }
-    out
+    let mut child: Vec<u64> = Vec::with_capacity(crease_edges.len() * 2);
+    for (u, v, e) in crease_edges {
+        let ep = edge_pt_base + e as usize;
+        for a in [u, v] {
+            let (lo, hi) = if a < ep { (a, ep) } else { (ep, a) };
+            child.push(((lo as u64) << 32) | hi as u64);
+        }
+    }
+    child.sort_unstable();
+    (out, child)
 }
+
+/// The four corner values of the quad that a subdivision step makes at corner `ci` of a face
+/// with corner values `vals`: the corner, the next edge midpoint, the face centre and the
+/// previous edge midpoint.
+fn split_corner<T: Copy>(vals: &[T], ci: usize, lerp: impl Fn(T, T, f32) -> T) -> Vec<T> {
+    let k = vals.len();
+    let cur = vals[ci];
+    let next = vals[(ci + 1) % k];
+    let prev = vals[(ci + k - 1) % k];
+    // Running mean of all corners for the face centre.
+    let mut centre = vals[0];
+    for (i, &v) in vals.iter().enumerate().skip(1) {
+        centre = lerp(centre, v, 1.0 / (i as f32 + 1.0));
+    }
+    vec![cur, lerp(cur, next, 0.5), centre, lerp(prev, cur, 0.5)]
+}
+
 
 /// Hollow a closed solid with wall thickness `t`, optionally opening the top face
 /// (ideal for enclosures, cups, housings).

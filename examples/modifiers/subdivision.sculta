@@ -1,0 +1,21 @@
+# Subdivision Surface como en Blender: subsurf(niveles) redondea con Catmull-Clark y crease=
+# deja marcados los bordes con ese ángulo o más (crease 1 en Blender). Al exportar a .blend,
+# cada pieza llega con su modificador Subdivision vivo y los bordes marcados.
+#   sculta eval --scene subdivision.sculta -o subdivision.blend
+
+# Un cubo sin subdividir y el mismo cubo con dos niveles: se redondea entero.
+cubo       = box(1, 1, 1, z0=0) | mat("cubo", color=(0.55, 0.6, 0.68))
+cubo_suave = box(1, 1, 1, z0=0) | subsurf(2) | smooth(60) | move(1.6, 0, 0) | mat("suave", color=(0.36, 0.62, 0.85))
+
+# Una lata de ocho lados: con crease=60 los costados (45° entre caras) se redondean y las tapas
+# (90°) quedan planas, con su borde marcado. smooth() suaviza el sombreado.
+lata = cyl(0.5, 1, segs=8, z0=0) | subsurf(2, crease=60) | smooth(60) | move(3.2, 0, 0) | mat("lata", color=(0.9, 0.55, 0.3))
+
+# Una taza: cilindro hueco que conserva el borde de arriba y la base, con dos niveles para el
+# visor y tres al renderizar en Blender.
+taza = cyl(0.45, 0.8, segs=12, z0=0) | shell(0.06) | subsurf(2, crease=60, render_levels=3) | smooth(60)
+     | move(4.8, 0, 0) | shader("ceramic", size=128)
+
+# Cast y después subdivisión: una almohada que en Blender queda como Cast + Subdivision.
+almohada = box(1.1, 0.8, 0.35, z0=0) | deform("cast", "sphere", 0.3) | subsurf(2) | smooth(60)
+         | move(6.4, 0, 0) | shader("velvet", size=128)

@@ -35,6 +35,7 @@ fn mods(s: &Scene, part: &str) -> Vec<&'static str> {
                 LiveMod::Smooth { .. } => "SMOOTH",
                 LiveMod::Displace { .. } => "DISPLACE",
                 LiveMod::Boolean { .. } => "BOOLEAN",
+                LiveMod::Subsurf { .. } => "SUBSURF",
             })
             .collect(),
     }
@@ -74,7 +75,7 @@ fn cast_makes_a_sphere_and_a_cylinder() {
         .iter()
         .filter(|v| radial(v) > 1e-9)
         .all(|v| (radial(&v) - 1.5).abs() < 1e-9));
-    assert_eq!(mods(&s, "c"), ["CAST"]);
+    assert_eq!(mods(&s, "c"), ["SUBSURF", "CAST"]);
 }
 
 #[test]
@@ -154,10 +155,40 @@ fn stacks_carry_through_materials_and_moves() {
 
 #[test]
 fn other_ops_apply_the_stack() {
-    let a = eval("a = box(3, 0.5, 0.5) | deform(\"bend\", axis=\"x\", angle=60) | mat(\"red\", color=(1, 0, 0)) | subsurf(1)");
+    let a = eval("a = box(3, 0.5, 0.5) | deform(\"bend\", axis=\"x\", angle=60) | mat(\"red\", color=(1, 0, 0)) | shell(0.05, open_top=false)");
     let m = a.get_part("a").unwrap();
     assert!(m.live_stack().is_none());
     assert!(m.render_meta.as_ref().is_none_or(|r| r.live.is_none()));
+}
+
+#[test]
+fn subsurf_is_a_live_subdivision_modifier() {
+    let s = eval(
+        "a = box(2, 2, 2) | subsurf(2, crease=true)\n\
+         b = box(2, 2, 2) | subdivision(1, render_levels=3)\n\
+         c = box(2, 2, 2) | deform(\"cast\", \"sphere\", 0.5) | subsurf(1)",
+    );
+    // Every edge of the box is creased, so it keeps its corners like Blender edges with crease 1.
+    let a = s.get_part("a").unwrap();
+    assert!((a.signed_volume() - 8.0).abs() < 1e-9);
+    let live = |p: &str| s.get_part(p).unwrap().live_stack().unwrap().mods[0].clone();
+    match live("a") {
+        LiveMod::Subsurf { levels, render_levels, creases } => {
+            assert_eq!((levels, render_levels, creases.len()), (2, 2, 12))
+        }
+        m => panic!("{m:?}"),
+    }
+    match live("b") {
+        LiveMod::Subsurf { levels, render_levels, creases } => {
+            assert_eq!((levels, render_levels), (1, 3));
+            assert!(creases.is_empty());
+        }
+        m => panic!("{m:?}"),
+    }
+    assert_eq!(mods(&s, "c"), ["CAST", "SUBSURF"]);
+    let json = serde_json::to_string(&s.blend_live_parts()).unwrap();
+    assert!(json.contains("\"SUBSURF\"") && json.contains("\"render_levels\":3"), "{json}");
+    assert!(pipe_err("a = box(1, 1, 1) | subsurf(1, render_levels=1.5)").contains("levels"));
 }
 
 #[test]
@@ -201,10 +232,11 @@ fn blender_modifiers_match_sculta_when_available() {
          ball = box(1.5, 1.5, 1.5) | subsurf(3, crease=true) | deform(\"cast\", \"sphere\", 0.8)\n\
          soft = box(1.5, 1.5, 1.5) | subsurf(2, crease=true) | deform(\"smooth\", 0.5, repeat=5)\n\
          rocky = icosphere(1, subdiv=4) | deform(\"displace\", \"bricks\", strength=0.15, tile=0.7) | deform(\"cast\", \"sphere\", 0.3)\n\
+         pillow = box(1.2, 0.8, 0.4) | shader(\"marble\", size=32) | deform(\"cast\", \"sphere\", 0.3) | subsurf(2, crease=60) | move(0, 4, 0)\n\
          holed = box(2, 2, 1) | boolean(\"difference\", cyl(0.4, 3, z0=-1.5, segs=24), at=[(-0.5, 0, 0), (0.5, 0, 0)]) | deform(\"cast\", \"cylinder\", 0.2)",
     );
     let live = s.blend_live_parts();
-    assert_eq!(live.len(), 8);
+    assert_eq!(live.len(), 9);
     let dir = std::env::temp_dir().join(format!("sculta-mods-bpy-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let glb_path = dir.join("scene.glb");
@@ -234,6 +266,15 @@ fn blender_modifiers_match_sculta_when_available() {
 from mathutils.kdtree import KDTree
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath={glb:?})
+# Texture coordinates of the imported result, by position, to check the live stacks keep them.
+uv_at = {{}}
+for ob in bpy.data.objects:
+    if ob.type == "MESH" and ob.data.uv_layers and ob.get("sculta"):
+        uv = ob.data.uv_layers.active.data
+        seen = uv_at.setdefault(ob["sculta"].get("part"), {{}})
+        for li, loop in enumerate(ob.data.loops):
+            p = ob.matrix_world @ ob.data.vertices[loop.vertex_index].co
+            seen.setdefault(tuple(round(c, 3) for c in p), []).append(tuple(uv[li].uv))
 ns = {{"__name__": "sculta_live"}}
 exec(compile(open({py:?}).read(), "sculta_live.py", "exec"), ns)
 done = ns["build"]({live:?})
@@ -254,6 +295,19 @@ for name, verts in expected.items():
     tol = 0.05 if name == "holed" else 1e-4
     if err > tol:
         bad.append("%s off by %.2e" % (name, err))
+    me = ev.to_mesh()
+    if name in uv_at and name != "holed":
+        if not me.uv_layers:
+            bad.append(name + " lost its UVs")
+            continue
+        uv = me.uv_layers.active.data
+        for li, loop in enumerate(me.loops):
+            p = ob.matrix_world @ me.vertices[loop.vertex_index].co
+            want = uv_at[name].get(tuple(round(c, 3) for c in p))
+            u = uv[li].uv
+            if want and min(abs(u[0] - a) + abs(u[1] - b) for a, b in want) > 1e-3:
+                bad.append("%s UV off at %s: %s vs %s" % (name, tuple(p), tuple(u), want[:2]))
+                break
 print("SCULTA_BAD", bad)
 sys.exit(1 if bad else 0)
 "#,

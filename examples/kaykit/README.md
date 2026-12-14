@@ -9,12 +9,16 @@ Corre los scripts desde esta carpeta:
 cd examples/kaykit
 sculta eval --no-strict --scene variantes.sculta -o variantes.glb
 sculta eval --no-strict --scene nuevos_modelos.sculta -o nuevos_modelos.blend
+sculta eval --no-strict --scene sala_animada.sculta -o sala_animada.glb
 ```
 
 - `variantes.sculta`: sillas con otros colores, una banca hecha estirando la silla, el sofá con
   otra paleta y una mesa con un material procedural.
 - `nuevos_modelos.sculta`: taburete, mesa redonda, librero y cactus hechos con primitivas y
   pintados con la paleta del pack, junto a una silla original.
+- `sala_animada.sculta`: ocho muebles del pack con colores nuevos, materiales procedurales
+  (mármol, madera, terciopelo, oro), subdivisión y una animación propia cada uno (mecerse, latir,
+  bailar, flotar, saltar, rebotar, tambalearse, balancearse).
 
 ## Créditos
 

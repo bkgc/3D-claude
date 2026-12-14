@@ -681,7 +681,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => 1,
         "boolean" => 2,
         "bevel" => 3,
-        "shell" | "extrude" | "subsurf" | "subdiv" => 2,
+        "shell" | "extrude" | "subsurf" | "subdiv" | "subdivision" => 2,
         "inset" => 3,
         "move" | "translate" | "rot" | "rotate" | "scale" => 3,
         "color" => 4,
@@ -839,6 +839,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "inset",
     "subsurf",
     "subdiv",
+    "subdivision",
     "move",
     "translate",
     "rot",
@@ -1027,7 +1028,9 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d"],
         "inset" => &["faces", "amt", "amount", "depth"],
-        "subsurf" | "subdiv" => &["levels", "level", "n", "crease"],
+        "subsurf" | "subdiv" | "subdivision" => {
+            &["levels", "level", "n", "crease", "render_levels", "render"]
+        }
         "move" | "translate" | "rot" | "rotate" | "scale" | "align_z0" | "flat" => &[],
         "color" => &["alpha", "opacity", "a", "faces", "tag"],
         "align" => &["axis", "mode", "val", "to"],
@@ -1152,6 +1155,7 @@ fn is_inplace_refinement_op(name: &str) -> bool {
             | "inset"
             | "subsurf"
             | "subdiv"
+            | "subdivision"
             | "mat"
             | "material"
             | "color"
@@ -3111,7 +3115,7 @@ impl<'a> Parser<'a> {
             }
             // Functional call equivalents of pipeline ops: e.g. cut(base, cyl(...)), bevel(nut, top_rim, 0.1)
             "add" | "union" | "cut" | "sub" | "diff" | "intersect" | "boolean" | "bevel" | "shell"
-            | "extrude" | "inset" | "subsurf" | "subdiv" | "move" | "translate" | "rot"
+            | "extrude" | "inset" | "subsurf" | "subdiv" | "subdivision" | "move" | "translate" | "rot"
             | "rotate" | "scale" | "align_z0" | "align" | "on" | "place_on" | "mirror"
             | "pattern_linear" | "pattern_radial" | "array" | "radial" | "mat" | "material"
             | "color" | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
@@ -4114,7 +4118,7 @@ impl<'a> Parser<'a> {
                 sculta_core::ops::inset_faces(&mesh, &sel, amt, depth, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))
             }
-            "subsurf" | "subdiv" => {
+            "subsurf" | "subdiv" | "subdivision" => {
                 let lv = kw
                     .get("levels")
                     .or_else(|| kw.get("level"))
@@ -4152,9 +4156,32 @@ impl<'a> Parser<'a> {
                         ));
                     }
                 }
-                Ok(sculta_core::ops::subsurf_catmull_clark_creased(
-                    &mesh, lv, crease_deg, op_id,
-                ))
+                let render_lv = match kw.get("render_levels").or_else(|| kw.get("render")) {
+                    Some(v) => {
+                        let r = whole_count(v.as_num(&ctx)?, &ctx)?;
+                        warn_if_clamped(self.scene, "subsurf", "render_levels", r, 0, 6);
+                        r.min(6)
+                    }
+                    None => eff_lv,
+                };
+                // Creases are decided once, on the input, and stay sharp at every level, as
+                // Blender edges with crease 1 do.
+                let creases = crease_deg
+                    .map(|d| sculta_core::ops::crease_edges_by_angle(&mesh, d))
+                    .unwrap_or_default();
+                let out = sculta_core::ops::subsurf_with_creases(&mesh, lv, &creases, op_id);
+                if eff_lv > 0 {
+                    self.set_pending_live(
+                        &mesh,
+                        sculta_core::modifiers::LiveMod::Subsurf {
+                            levels: eff_lv as u32,
+                            render_levels: render_lv as u32,
+                            creases,
+                        },
+                        false,
+                    );
+                }
+                Ok(out)
             }
             "move" | "translate" => {
                 let v = if pos.len() == 1 {
