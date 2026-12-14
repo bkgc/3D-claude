@@ -241,6 +241,54 @@ animate("cofre", clip="saltar", times=[0, 0.2, 0.5, 0.8, 1], interp="ease",
 Guía: [docs/how-to/fbx-y-paletas.md](docs/how-to/fbx-y-paletas.md).
 Ejemplos: [examples/kaykit/](examples/kaykit/) (modelos de KayKit Furniture Bits, CC0, Kay Lousberg).
 
+### Personajes con esqueleto (KayKit Character Animations)
+
+3D-claude carga personajes con esqueleto y piel, como el maniquí de **KayKit Character
+Animations 1.1**, les suma las animaciones del pack, crea animaciones nuevas y arma personajes
+propios sobre el mismo esqueleto. Al `.glb` llegan con piel y un clip por animación; al `.blend`,
+como armadura con una acción por clip.
+
+```text
+rig("maniqui", "assets/Mannequin_Medium.glb")
+rig_clips("maniqui", "assets/Rig_Medium_General.glb")        # quieto, golpe, morir, lanzar...
+rig_clips("maniqui", "assets/Rig_Medium_MovementBasic.glb")  # caminar, correr, saltar
+rig_clip("maniqui", presets="all")                           # bailar, aplaudir, reverencia...
+rig_clip("maniqui", "caminar_aplaudiendo", from="Walking_A", upper="clap")
+rig_paint("maniqui", color=(0.8, 0.18, 0.15))                # otro color
+rig_shape("maniqui", "head", 1.5)                            # cabeza más grande
+```
+
+![Variantes del maniquí: bailar, victoria, negar, aplaudir, caminar y reverencia](docs/images/kaykit_personajes/maniquies.gif)
+
+| Instrucción | Para qué |
+|---|---|
+| `rig("nombre", "archivo.glb")` | Carga un personaje con esqueleto (sin archivo, el esqueleto Rig_Medium vacío) |
+| `rig_clips("nombre", "clips.glb", only=[...])` | Suma animaciones de otro archivo con el mismo esqueleto |
+| `rig_clip("nombre", presets="all")` | Siete clips nuevos: bailar, aplaudir, reverencia, asentir, negar, victoria y señalar |
+| `rig_clip("nombre", "nuevo", from="Running_A", speed=1.5)` | Un clip a partir de otro: más rápido, en espejo (`mirror=true`), al revés (`reverse=true`) o con los brazos de otro clip (`upper="clap"`) |
+| `rig_clip("nombre", "nuevo", bone="head", times=[...], rot=[...])` | Un clip hecho a mano, hueso por hueso |
+| `rig_paint`, `rig_shape` | Otros colores y materiales, partes del cuerpo más grandes o más chicas |
+| `rig_character("nombre", hair=, weapon=, shield=, colores...)` | Un personaje nuevo hecho con primitivas sobre el mismo esqueleto |
+| `rig_attach("nombre", ["pieza"], bone="hand.r")` | Pega una pieza propia a un hueso (sombrero, arma, mochila) |
+
+Los personajes nuevos usan los clips del pack sin cambios:
+
+```text
+rig_character("caballero", hair="casco", weapon="espada", shield=true, shirt=(0.55, 0.58, 0.62))
+rig_character("mago", at=(2, 0, 0), style="redondo", hair="mago", weapon="baston")
+rig_clips("caballero", "assets/Rig_Medium_MovementBasic.glb")
+rig_clip("caballero", presets=["victory"])
+rig_clip("caballero", "caminar_saludando", from="Walking_A", upper="victory")
+rig_clip("mago", "conjurar", bone="upperarm.r", times=[0, 0.4, 0.8, 1.2],
+         rot=[(0, 0, 0), (-130, 0, 0), (-130, 0, 0), (0, 0, 0)])
+```
+
+![Caballero, mago, pícaro y aldeana con clips del pack y clips nuevos](docs/images/kaykit_personajes/personajes_nuevos.gif)
+
+Guía: [docs/how-to/personajes-con-esqueleto.md](docs/how-to/personajes-con-esqueleto.md).
+Ejemplos: [examples/kaykit_personajes/](examples/kaykit_personajes/) (KayKit Character
+Animations 1.1, CC0, Kay Lousberg).
+
 ### Desde Claude
 
 Con el servidor MCP de Sculta conectado, Claude puede modelar, texturizar y exportar con solo

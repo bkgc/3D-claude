@@ -1,0 +1,38 @@
+# Personajes nuevos sobre el mismo esqueleto de KayKit (Rig_Medium).
+# rig_character arma el cuerpo con primitivas y pega cada pieza a su hueso, así que todos los
+# clips del pack sirven sin cambios. Corre desde esta carpeta:
+#   sculta eval --no-strict --scene nuevos_personajes.sculta -o nuevos_personajes.blend
+
+rig_character("caballero", at=(-3, 0, 0), hair="casco", weapon="espada", shield=true,
+              shirt=(0.55, 0.58, 0.62), pants=(0.25, 0.22, 0.2), metal=(0.75, 0.77, 0.8))
+rig_character("mago", at=(-1, 0, 0), style="redondo", hair="mago", weapon="baston",
+              shirt=(0.32, 0.22, 0.6), hair_color=(0.85, 0.85, 0.88))
+rig_character("picaro", at=(1, 0, 0), hair="largo", weapon="hacha",
+              hair_color=(0.55, 0.2, 0.1), shirt=(0.2, 0.32, 0.22), pants=(0.18, 0.16, 0.14))
+rig_character("aldeana", at=(3, 0, 0), style="redondo", hair="largo",
+              hair_color=(0.9, 0.75, 0.35), shirt=(0.85, 0.45, 0.35), pants=(0.35, 0.3, 0.5))
+
+# Los clips del pack (quieto, caminar, correr, golpe, morir...) para los cuatro.
+rig_clips("caballero", "assets/Rig_Medium_General.glb")
+rig_clips("caballero", "assets/Rig_Medium_MovementBasic.glb")
+rig_clips("mago", "assets/Rig_Medium_General.glb", only=["Idle_A", "Idle_B", "Use_Item", "Hit_A", "Death_A"])
+rig_clips("mago", "assets/Rig_Medium_MovementBasic.glb", only=["Walking_A"])
+rig_clips("picaro", "assets/Rig_Medium_General.glb", only=["Idle_A", "Throw", "Hit_B", "Death_B"])
+rig_clips("picaro", "assets/Rig_Medium_MovementBasic.glb")
+rig_clips("aldeana", "assets/Rig_Medium_General.glb", only=["Idle_A", "Interact", "PickUp"])
+rig_clips("aldeana", "assets/Rig_Medium_MovementBasic.glb", only=["Walking_A"])
+
+# Clips nuevos para cada uno.
+rig_clip("caballero", presets=["victory", "bow", "point"])
+rig_clip("caballero", "caminar_saludando", from="Walking_A", upper="victory")
+rig_clip("mago", presets=["nod", "dance"])
+# Rotaciones en grados sobre los ejes del personaje (X a su izquierda, Y a su espalda, Z arriba).
+rig_clip("mago", "conjurar", bone="upperarm.r", times=[0, 0.4, 0.8, 1.2],
+         rot=[(0, 0, 0), (-130, 0, 0), (-130, 0, 0), (0, 0, 0)], base="stand")
+rig_clip("mago", "conjurar", bone="head", times=[0, 0.4, 0.8, 1.2],
+         rot=[(0, 0, 0), (-15, 0, 0), (-15, 0, 0), (0, 0, 0)])
+rig_clip("picaro", "correr_sigiloso", from="Running_A", speed=0.7)
+rig_clip("picaro", presets=["shake_head"])
+rig_clip("aldeana", presets=["clap", "dance", "nod"])
+rig_clip("aldeana", presets=["point"])
+rig_clip("aldeana", "senalar_izquierda", from="point", mirror=true)

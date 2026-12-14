@@ -666,6 +666,9 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pivot" | "group" => 2,
         "animate" => 1,
         "character" => 2,
+        "rig" | "rig_clips" | "rig_clip" | "rig_attach" | "rig_paint" => 2,
+        "rig_shape" => 3,
+        "rig_info" | "rig_character" => 1,
         "smooth" => 3,
         "flat" => 1,
         "between" => 2,
@@ -796,6 +799,14 @@ const CALL_NAMES: &[&str] = &[
     "group",
     "animate",
     "character",
+    "rig",
+    "rig_character",
+    "rig_clips",
+    "rig_clip",
+    "rig_attach",
+    "rig_paint",
+    "rig_shape",
+    "rig_info",
     "inst",
     "instance",
     "between",
@@ -982,6 +993,20 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "name", "kind", "height", "at", "style", "hair", "hair_color", "weapon", "shield", "skin", "shirt",
             "pants", "shoes", "eyes", "metal", "wood", "fur", "nose",
         ],
+        "rig" => &["name", "file", "path", "at", "turn", "size", "height", "clips"],
+        "rig_character" => &[
+            "name", "at", "turn", "size", "height", "style", "hair", "hair_color", "weapon", "shield", "skin", "shirt",
+            "pants", "shoes", "eyes", "metal", "wood", "fur", "nose",
+        ],
+        "rig_clips" => &["name", "file", "path", "only", "clips"],
+        "rig_clip" => &[
+            "name", "clip", "bone", "times", "time", "rot", "rotate", "move", "base", "interp", "from", "speed",
+            "mirror", "reverse", "upper", "preset", "presets",
+        ],
+        "rig_attach" => &["name", "parts", "part", "bone", "frame"],
+        "rig_paint" => &["name", "mesh", "color", "texture", "metallic", "roughness", "hide", "remove"],
+        "rig_shape" => &["name", "bone", "scale"],
+        "rig_info" => &["name"],
         "inst" | "instance" => &[
             "part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent",
             "name",
@@ -1387,6 +1412,270 @@ impl<'a> Parser<'a> {
         let before = self.scene.part_names().len();
         eval_pipe_inner(self.scene, &src).map_err(|e| format!("{ctx}: {e}"))?;
         Ok(Val::Num((self.scene.part_names().len() - before) as f64))
+    }
+
+    /// `rig(...)`, `rig_clips(...)`, `rig_clip(...)`, `rig_attach(...)`, `rig_paint(...)`,
+    /// `rig_shape(...)`, `rig_info(...)` and `rig_character(...)`: skinned characters.
+    fn eval_rig_call(
+        &mut self,
+        fname: &str,
+        pos: &[Val],
+        kw: &HashMap<String, Val>,
+        ctx: &str,
+    ) -> Result<Val, String> {
+        use sculta_core::rig::{self, Base, BoneKeys, Frame, Rig};
+        let name = pos
+            .first()
+            .or_else(|| kw.get("name"))
+            .ok_or(format!("{ctx}: missing character name, e.g. {fname}(\"hero\", ...)"))?
+            .as_str(ctx)?
+            .trim()
+            .to_string();
+        let mpu = self.scene.unit.meters_per_unit();
+        let str_list = |v: &Val| -> Result<Vec<String>, String> {
+            match v {
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(str::to_string)).collect(),
+                other => Ok(vec![other.as_str(ctx)?.to_string()]),
+            }
+        };
+        let get_rig = |scene: &Scene| -> Result<Rig, String> {
+            scene.rig(&name).cloned().ok_or_else(|| {
+                let have: Vec<String> = scene.rigs().keys().cloned().collect();
+                format!(
+                    "{ctx}: no character '{name}' yet; make it with rig(\"{name}\") or rig_character(\"{name}\"){}",
+                    if have.is_empty() { String::new() } else { format!(" (characters: {})", have.join(", ")) }
+                )
+            })
+        };
+        match fname {
+            "rig" | "rig_character" => {
+                let at = kw.get("at").map(|v| v.as_vec3(ctx)).transpose()?.unwrap_or(Vec3::ZERO);
+                let turn = kw.get("turn").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0);
+                let height = kw.get("height").map(|v| v.as_num(ctx)).transpose()?;
+                let size = match (kw.get("size"), height) {
+                    (Some(_), Some(_)) => return Err(format!("{ctx}: give size= or height=, not both")),
+                    (Some(v), None) => v.as_num(ctx)?,
+                    (None, Some(h)) => h * mpu / rig::CHARACTER_HEIGHT_M,
+                    (None, None) => 1.0,
+                };
+                if !(size.is_finite() && size > 0.0) {
+                    return Err(format!("{ctx}: size= must be a positive number"));
+                }
+                if fname == "rig_character" {
+                    use sculta_core::character::{self as ch, Hair, Kind, Options, Style, Weapon};
+                    let mut o = Options::new(Kind::Humanoid, mpu);
+                    if let Some(v) = kw.get("style") {
+                        o.style = Style::parse(v.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
+                    }
+                    if let Some(v) = kw.get("hair") {
+                        match v {
+                            Val::Str(s) if !s.starts_with('#') => o.hair = Hair::parse(s).map_err(|e| format!("{ctx}: {e}"))?,
+                            other => o.colors.push(("hair".into(), other.as_color3(ctx)?)),
+                        }
+                    }
+                    if let Some(v) = kw.get("hair_color") {
+                        o.colors.push(("hair".into(), v.as_color3(ctx)?));
+                    }
+                    if let Some(v) = kw.get("weapon") {
+                        o.weapon = Weapon::parse(v.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
+                    }
+                    if let Some(v) = kw.get("shield") {
+                        o.shield = v.as_bool(ctx)?;
+                    }
+                    for key in ch::COLOR_KEYS {
+                        if *key != "hair" {
+                            if let Some(v) = kw.get(*key) {
+                                o.colors.push((key.to_string(), v.as_color3(ctx)?));
+                            }
+                        }
+                    }
+                    let src = rig::character_source(&name, &o, rig::Placement { at, turn, size }, mpu)
+                        .map_err(|e| format!("{ctx}: {e}"))?;
+                    let before = self.scene.part_names().len();
+                    eval_pipe_inner(self.scene, &src).map_err(|e| format!("{ctx}: {e}"))?;
+                    return Ok(Val::Num((self.scene.part_names().len() - before) as f64));
+                }
+                let file = kw.get("file").or_else(|| kw.get("path")).or_else(|| pos.get(1));
+                let mut r = match file {
+                    Some(f) => {
+                        let f = f.as_str(ctx)?;
+                        let bytes = self.scene.read_binary_asset(f).map_err(|e| format!("{ctx}: {e}"))?;
+                        Rig::from_glb(&name, &bytes).map_err(|e| format!("{ctx}: '{f}': {e}"))?
+                    }
+                    None => Rig::kaykit_medium(&name),
+                };
+                r.at = at;
+                r.turn = turn;
+                r.size = size;
+                if let Some(v) = kw.get("clips") {
+                    for f in str_list(v)? {
+                        let bytes = self.scene.read_binary_asset(&f).map_err(|e| format!("{ctx}: {e}"))?;
+                        r.add_clips_from_glb(&bytes, None).map_err(|e| format!("{ctx}: '{f}': {e}"))?;
+                    }
+                }
+                // A character made again keeps the parts already on its bones.
+                if let Some(old) = self.scene.rig(&name) {
+                    for a in &old.attachments {
+                        let bone_name = &old.bones[a.bone].name;
+                        if let Ok(b) = r.bone(bone_name) {
+                            r.attachments.push(rig::Attachment { part: a.part.clone(), bone: b });
+                        }
+                    }
+                }
+                let (nb, nm, nc) = (r.bones.len(), r.meshes.len(), r.clips.len());
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(format!("rig '{name}': {nb} bones, {nm} meshes, {nc} clips"));
+                Ok(Val::Num(nc as f64))
+            }
+            "rig_clips" => {
+                let f = kw
+                    .get("file")
+                    .or_else(|| kw.get("path"))
+                    .or_else(|| pos.get(1))
+                    .ok_or(format!("{ctx}: give the animation file, e.g. rig_clips(\"{name}\", \"Rig_Medium_General.glb\")"))?
+                    .as_str(ctx)?
+                    .to_string();
+                let only = kw.get("only").or_else(|| kw.get("clips")).map(str_list).transpose()?;
+                let only = only.filter(|l| !l.iter().any(|c| matches!(c.to_ascii_lowercase().as_str(), "all" | "todas" | "todos")));
+                let mut r = get_rig(self.scene)?;
+                let bytes = self.scene.read_binary_asset(&f).map_err(|e| format!("{ctx}: {e}"))?;
+                let added = r.add_clips_from_glb(&bytes, only.as_deref()).map_err(|e| format!("{ctx}: '{f}': {e}"))?;
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(format!("rig '{name}': added clips {}", added.join(", ")));
+                Ok(Val::Num(added.len() as f64))
+            }
+            "rig_clip" => {
+                let mut r = get_rig(self.scene)?;
+                let preset = kw.get("preset").or_else(|| kw.get("presets"));
+                let clip = kw.get("clip").or_else(|| pos.get(1)).map(|v| v.as_str(ctx).map(|s| s.trim().to_string())).transpose()?;
+                if let Some(p) = preset {
+                    for k in ["bone", "times", "time", "rot", "rotate", "move", "from", "speed", "mirror", "reverse", "upper"] {
+                        if kw.contains_key(k) {
+                            return Err(format!("{ctx}: {k}= does not go with preset="));
+                        }
+                    }
+                    let list = str_list(p)?;
+                    let all = list.iter().any(|n| matches!(n.to_ascii_lowercase().as_str(), "all" | "todas" | "todos"));
+                    let list: Vec<String> = if all { rig::PRESETS.iter().map(|(en, _)| en.to_string()).collect() } else { list };
+                    if clip.is_some() && list.len() > 1 {
+                        return Err(format!("{ctx}: clip= names one preset; each preset in a list gets its own clip"));
+                    }
+                    let mut made = Vec::new();
+                    for p in &list {
+                        made.push(r.add_preset(p, clip.as_deref(), mpu).map_err(|e| format!("{ctx}: {e}"))?);
+                    }
+                    self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                    self.scene.push_note(format!("rig '{name}': clips {}", made.join(", ")));
+                    return Ok(Val::Num(made.len() as f64));
+                }
+                let clip = clip.ok_or(format!("{ctx}: name the new clip, e.g. rig_clip(\"{name}\", \"wave_big\", ...)"))?;
+                if let Some(from) = kw.get("from") {
+                    for k in ["bone", "times", "time", "rot", "rotate", "move", "base"] {
+                        if kw.contains_key(k) {
+                            return Err(format!("{ctx}: {k}= does not go with from="));
+                        }
+                    }
+                    let from = from.as_str(ctx)?.to_string();
+                    let speed = kw.get("speed").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(1.0);
+                    let mirror = kw.get("mirror").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false);
+                    let reverse = kw.get("reverse").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false);
+                    let upper = kw.get("upper").map(|v| v.as_str(ctx).map(str::to_string)).transpose()?;
+                    r.derive_clip(&clip, &from, speed, mirror, reverse, upper.as_deref()).map_err(|e| format!("{ctx}: {e}"))?;
+                } else {
+                    for k in ["speed", "mirror", "reverse", "upper"] {
+                        if kw.contains_key(k) {
+                            return Err(format!("{ctx}: {k}= goes with from=\"<clip>\""));
+                        }
+                    }
+                    let bone = kw
+                        .get("bone")
+                        .ok_or(format!("{ctx}: give bone= with times= and rot=/move= keys, from=\"<clip>\", or preset= ({})",
+                            rig::PRESETS.iter().map(|(en, es)| format!("{en}/{es}")).collect::<Vec<_>>().join(", ")))?
+                        .as_str(ctx)?;
+                    let bone = r.bone(bone).map_err(|e| format!("{ctx}: {e}"))?;
+                    let times: Vec<f64> = match kw.get("times").or_else(|| kw.get("time")).ok_or(format!("{ctx}: give times=[...] in seconds"))? {
+                        Val::List(items) => items.iter().map(|v| v.as_num(ctx)).collect::<Result<_, _>>()?,
+                        v => vec![v.as_num(ctx)?],
+                    };
+                    let keys = |v: &Val| -> Result<Vec<Vec3>, String> {
+                        match v {
+                            Val::List(items) if items.len() == times.len() && items.iter().all(|i| matches!(i, Val::List(_))) => {
+                                items.iter().map(|i| i.as_vec3(ctx)).collect()
+                            }
+                            other => other.as_vec3_list(ctx),
+                        }
+                    };
+                    let rot = kw.get("rot").or_else(|| kw.get("rotate")).map(keys).transpose()?;
+                    let mv = kw.get("move").map(keys).transpose()?;
+                    let base = kw.get("base").map(|v| v.as_str(ctx).map(Base::parse)).transpose()?;
+                    let ease = match kw.get("interp") {
+                        Some(v) => !matches!(v.as_str(ctx)?.to_ascii_lowercase().as_str(), "linear" | "lineal"),
+                        None => true,
+                    };
+                    r.key_clip(&clip, base, BoneKeys { bone, times, rot, mv, ease }, mpu).map_err(|e| format!("{ctx}: {e}"))?;
+                }
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                Ok(Val::Bool(true))
+            }
+            "rig_attach" => {
+                let mut r = get_rig(self.scene)?;
+                let parts = str_list(
+                    kw.get("parts").or_else(|| kw.get("part")).or_else(|| pos.get(1)).ok_or(format!(
+                        "{ctx}: give the parts, e.g. rig_attach(\"{name}\", [\"hat\"], bone=\"head\")"
+                    ))?,
+                )?;
+                let bone = kw.get("bone").ok_or(format!("{ctx}: give bone= (bones: {})", r.bone_list()))?.as_str(ctx)?;
+                let bone = r.bone(bone).map_err(|e| format!("{ctx}: {e}"))?;
+                let frame = kw.get("frame").map(|v| v.as_str(ctx).and_then(|s| Frame::parse(s).map_err(|e| format!("{ctx}: {e}")))).transpose()?.unwrap_or(Frame::Bone);
+                let (t, e, s) = r.attach_trs(bone, frame, mpu);
+                for p in &parts {
+                    if self.scene.rigs().iter().any(|(n, other)| *n != name && other.attachments.iter().any(|a| &a.part == p)) {
+                        return Err(format!("{ctx}: part '{p}' already rides on another character"));
+                    }
+                    self.scene.transform(p, t, e, Vec3::new(s, s, s)).map_err(|err| format!("{ctx}: {err}"))?;
+                    r.attachments.retain(|a| &a.part != p);
+                    r.attachments.push(rig::Attachment { part: p.clone(), bone });
+                }
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                Ok(Val::Num(parts.len() as f64))
+            }
+            "rig_paint" => {
+                let mut r = get_rig(self.scene)?;
+                let mesh = kw.get("mesh").or_else(|| pos.get(1)).map(|v| v.as_str(ctx).map(str::to_string)).transpose()?.unwrap_or_else(|| "all".into());
+                let n = if kw.get("remove").or_else(|| kw.get("hide")).map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false) {
+                    r.remove_meshes(&mesh).map_err(|e| format!("{ctx}: {e}"))?
+                } else {
+                    let color = kw.get("color").map(|v| v.as_color3(ctx)).transpose()?;
+                    let texture = kw.get("texture").map(|v| v.as_bool(ctx)).transpose()?;
+                    let metallic = kw.get("metallic").map(|v| v.as_num(ctx).map(|x| x as f32)).transpose()?;
+                    let roughness = kw.get("roughness").map(|v| v.as_num(ctx).map(|x| x as f32)).transpose()?;
+                    r.paint(&mesh, color, texture, metallic, roughness).map_err(|e| format!("{ctx}: {e}"))?
+                };
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                Ok(Val::Num(n as f64))
+            }
+            "rig_shape" => {
+                let mut r = get_rig(self.scene)?;
+                let bone = kw.get("bone").or_else(|| pos.get(1)).ok_or(format!("{ctx}: give bone= (bones: {})", r.bone_list()))?.as_str(ctx)?;
+                let bone = r.bone(bone).map_err(|e| format!("{ctx}: {e}"))?;
+                let scale = kw.get("scale").or_else(|| pos.get(2)).ok_or(format!("{ctx}: give scale=, e.g. 1.3 for a bigger head"))?.as_num(ctx)?;
+                if !(scale.is_finite() && scale > 0.0) {
+                    return Err(format!("{ctx}: scale= must be a positive number"));
+                }
+                if r.meshes.is_empty() {
+                    return Err(format!("{ctx}: '{name}' has no meshes of its own to reshape; scale the parts on its bones instead"));
+                }
+                r.shape_meshes(bone, scale);
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                Ok(Val::Bool(true))
+            }
+            "rig_info" => {
+                let r = get_rig(self.scene)?;
+                self.scene.push_note(r.describe());
+                Ok(Val::Num(r.clips.len() as f64))
+            }
+            _ => Err(format!("{ctx}: unknown function '{fname}'")),
+        }
     }
 
     /// `animate("hero", preset="walk")` on a character: one clip per action, on its bones.
@@ -2904,6 +3193,9 @@ impl<'a> Parser<'a> {
             }
             "animate" => return self.eval_animate(&pos, &kw, &ctx),
             "character" => return self.eval_character(&pos, &kw, &ctx),
+            "rig" | "rig_character" | "rig_clips" | "rig_clip" | "rig_attach" | "rig_paint" | "rig_shape" | "rig_info" => {
+                return self.eval_rig_call(name, &pos, &kw, &ctx)
+            }
             "group" => {
                 let path = pos
                     .first()

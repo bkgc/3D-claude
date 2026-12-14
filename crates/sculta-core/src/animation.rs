@@ -400,12 +400,12 @@ fn resolve_target(root: &serde_json::Value, paths: &[Option<String>], target: &s
         .collect()
 }
 
-struct GlbParts {
-    json: serde_json::Value,
-    bin: Vec<u8>,
+pub(crate) struct GlbParts {
+    pub(crate) json: serde_json::Value,
+    pub(crate) bin: Vec<u8>,
 }
 
-fn split_glb(glb: &[u8]) -> Result<GlbParts, String> {
+pub(crate) fn split_glb(glb: &[u8]) -> Result<GlbParts, String> {
     if glb.len() < 20 || &glb[0..4] != b"glTF" || &glb[16..20] != b"JSON" {
         return Err("not a binary glTF file".into());
     }
@@ -434,7 +434,7 @@ fn split_glb(glb: &[u8]) -> Result<GlbParts, String> {
     Ok(GlbParts { json, bin })
 }
 
-fn join_glb(parts: GlbParts) -> Result<Vec<u8>, String> {
+pub(crate) fn join_glb(parts: GlbParts) -> Result<Vec<u8>, String> {
     let mut json = serde_json::to_vec(&parts.json).map_err(|e| format!("glTF JSON: {e}"))?;
     while json.len() % 4 != 0 {
         json.push(b' ');

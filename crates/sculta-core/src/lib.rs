@@ -37,6 +37,7 @@ pub mod png;
 pub mod primitives;
 pub mod remesh;
 pub mod render;
+pub mod rig;
 pub mod scene;
 pub mod shader;
 pub mod selector;

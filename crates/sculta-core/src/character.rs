@@ -218,7 +218,7 @@ impl Options {
         }
     }
 
-    fn color(&self, key: &str) -> Rgb {
+    pub fn color(&self, key: &str) -> Rgb {
         if let Some((_, c)) = self.colors.iter().find(|(k, _)| k == key) {
             return *c;
         }

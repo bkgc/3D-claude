@@ -108,3 +108,6 @@ esqueleto con piel deformable.
   la acción activa en el editor de acciones para verla o seguir editándola.
 
 Ejemplos: [examples/characters/](../../examples/characters/).
+
+Personajes con esqueleto y piel (como los de KayKit Character Animations), con clips del pack y
+nuevos: [personajes con esqueleto](personajes-con-esqueleto.md).
