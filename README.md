@@ -1,12 +1,119 @@
-> **3D-claude** — este repositorio es un fork de [Sculta](https://github.com/wrong-nebula/sculta) (copyright de sus autores, licencia GPL-3.0-or-later) que conserva todo su historial. Encima de Sculta, 3D-claude añade un sistema de shaders procedurales para generar texturas al estilo de los nodos de Blender. Todo el repositorio, incluido lo que se agregue, se distribuye bajo la misma licencia GPL-3.0-or-later (ver [LICENSE](LICENSE)).
+> **3D-claude** — este repositorio es un fork de [Sculta](https://github.com/wrong-nebula/sculta) (copyright de sus autores, licencia GPL-3.0-or-later) que conserva todo su historial. Encima de Sculta, 3D-claude añade shaders procedurales para generar texturas al estilo de los nodos de Blender, animación por keyframes y modificadores de deformación y booleanos como los de Blender, todo exportable a `.blend` para seguir trabajándolo. Ejemplos abajo, en [3D-claude: ejemplos](#3d-claude-ejemplos). Todo el repositorio, incluido lo que se agregue, se distribuye bajo la misma licencia GPL-3.0-or-later (ver [LICENSE](LICENSE)).
 >
-> **Shaders procedurales:** `sculta shader rock --out tex/rock --preview rock.png` hornea texturas PBR tileables desde un grafo de nodos en JSON, con tipos de material como vidrio, barniz o terciopelo, y los materiales se abren en Blender como nodos editables. Claude los usa con la herramienta MCP `shader`. Guía: [docs/how-to/procedural-shaders.md](docs/how-to/procedural-shaders.md).
->
-> **Animación:** `animate("molino/rotor", preset="spin")` agrega keyframes a piezas y grupos, que se exportan como animación glTF y como acciones de Blender en el `.blend`. Ejemplos con texturas procedurales en [examples/animated/](examples/animated/). Guía: [docs/how-to/animation.md](docs/how-to/animation.md).
->
-> **Modificadores:** `deform("twist"|"taper"|"stretch"|"cast"|"smooth"|"displace", ...)` y `boolean("union"|"difference"|"intersect", b)` funcionan como los modificadores de Blender, y la exportación a `.blend` los deja vivos y editables. Ejemplos en [examples/modifiers/](examples/modifiers/). Guía: [docs/how-to/modifiers.md](docs/how-to/modifiers.md).
->
-> *This repository is a fork of [Sculta](https://github.com/wrong-nebula/sculta) by its original authors, kept with its full history and distributed under GPL-3.0-or-later. 3D-claude adds procedural shader / texture generation on top.*
+> *This repository is a fork of [Sculta](https://github.com/wrong-nebula/sculta) by its original authors, kept with its full history and distributed under GPL-3.0-or-later. 3D-claude adds procedural shaders, keyframe animation and Blender-style modifiers on top, all exportable to `.blend`.*
+
+## 3D-claude: ejemplos
+
+Lo que 3D-claude agrega a Sculta, con ejemplos que puedes copiar y correr. Cada script se
+exporta a `.glb` (Unity, Godot, la web) o a `.blend` para seguir trabajándolo en Blender.
+
+### Compilar
+
+```bash
+git clone https://github.com/bkgc/3D-claude.git
+cd 3D-claude
+cargo build --release -p sculta-cli
+# el binario queda en target/release/sculta
+```
+
+La exportación a `.blend` usa tu Blender local: si no está en el `PATH`, indícalo con
+`BLENDER_BIN=/ruta/a/blender`.
+
+### Shaders procedurales
+
+Texturas PBR tileables a partir de un grafo de nodos en JSON, como el editor de nodos de Blender.
+Hay 24 presets (madera, roca, ladrillos, metal oxidado, vidrio, terciopelo, lava...).
+
+![Presets de shaders](docs/images/shaders/presets.png)
+
+```bash
+sculta shader --list                                        # ver los presets
+sculta shader rock --size 1024 --out tex/rock --preview rock.png
+sculta shader --print marble > mi_marmol.json               # copiar un preset para editarlo
+```
+
+`--out tex/rock` escribe los mapas de color, normal, metal y rugosidad, y altura, más un mapa
+metálico listo para Unity.
+
+Para poner el material directamente en un modelo:
+
+```text
+caja   = box(1, 1, 1) | bevel(all, 0.03) | shader("wood", size=512)
+barril = cyl(0.4, 1.1) | move(1.6, 0, 0) | shader("rusty_metal", size=512, tile=0.8)
+roca   = sphere(0.5) | move(-1.6, 0, 0) | shader("rock", size=512)
+```
+
+```bash
+sculta eval --scene props.sculta -o props.glb     # modelos con texturas
+sculta eval --scene props.sculta -o props.blend   # materiales como nodos editables en Blender
+```
+
+![Modelos con shaders](docs/images/shaders/props_glb.png)
+
+Guía: [docs/how-to/procedural-shaders.md](docs/how-to/procedural-shaders.md).
+Ejemplos: [examples/shaders/](examples/shaders/).
+
+### Animación
+
+`animate(...)` agrega keyframes a una pieza o a un grupo. Se exportan como animación glTF y como
+acciones de Blender con el rango de cuadros ya puesto.
+
+```text
+base = cyl(0.6, 0.2, segs=32) | shader("stone_tiles", size=256)
+gema = icosphere(0.3, subdiv=1) | move(0, 0, 0.7) | pivot("center") | shader("lava", size=256)
+animate("gema", preset="bob", amount=0.15, duration=2)
+animate("gema", preset="spin", duration=4)
+```
+
+```bash
+sculta eval --scene gema.sculta -o gema.glb
+```
+
+Presets: `spin`, `bob`, `swing` y `pulse`, o keyframes propios con `times=[...]`, `move=[...]`,
+`rot=[...]` y `scale=[...]`.
+
+![Modelos animados](docs/images/animated/montage.gif)
+
+Guía: [docs/how-to/animation.md](docs/how-to/animation.md).
+Ejemplos: [examples/animated/](examples/animated/) (molino, cofre, auto de juguete, santuario).
+
+### Modificadores y booleanos al estilo de Blender
+
+`deform(...)` dobla, tuerce, afila, estira, aplica cast, suaviza y desplaza con la altura de un
+shader. `boolean(...)` une, resta o intersecta. Al exportar a `.blend`, las piezas llegan con los
+modificadores vivos, para seguir ajustándolos en Blender.
+
+```text
+jarron = cyl(0.5, 1.6, segs=6)
+       | deform("twist", axis="z", angle=120, subdivs=12)
+       | deform("taper", axis="z", factor=-0.35, subdivs=12)
+       | deform("smooth", 0.3, repeat=2)
+       | shader("ceramic", size=256)
+placa  = box(3, 0.1, 1.6) | move(0, 1.5, 0.8) | deform("bend", axis="x", angle=50)
+       | boolean("difference", cyl(0.12, 2, axis=y), at=[(-0.5, 1.5, 1.2), (0.5, 1.5, 1.2)])
+roca   = icosphere(0.6, subdiv=5) | move(2, 0, 0.6) | deform("displace", "rock", strength=0.1)
+```
+
+```bash
+sculta eval --scene jarron.sculta -o jarron.blend
+```
+
+En Blender, `jarron` llega con dos Simple Deform y un Smooth, `placa` con un Simple Deform y un
+Boolean (los cortadores quedan en la colección `Sculta cutters`) y `roca` con un Displace.
+
+![Modelos con modificadores](docs/images/modifiers/montage.png)
+
+Guía: [docs/how-to/modifiers.md](docs/how-to/modifiers.md).
+Ejemplos: [examples/modifiers/](examples/modifiers/).
+
+### Desde Claude
+
+Con el servidor MCP de Sculta conectado, Claude puede modelar, texturizar y exportar con solo
+pedírselo, por ejemplo: "haz un cofre de madera con bisagras de metal oxidado que se abra, y
+expórtalo a .blend". La herramienta `shader` lista, previsualiza y hornea materiales. Cómo
+conectarlo: [docs/how-to/connect-ai-agents.md](docs/how-to/connect-ai-agents.md).
+
+---
 
 # Sculta
 
