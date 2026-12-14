@@ -77,6 +77,37 @@ Presets: `spin`, `bob`, `swing` y `pulse`, o keyframes propios con `times=[...]`
 Guía: [docs/how-to/animation.md](docs/how-to/animation.md).
 Ejemplos: [examples/animated/](examples/animated/) (molino, cofre, auto de juguete, santuario).
 
+### Personajes animados para videojuegos
+
+`character(...)` crea un personaje con esqueleto: un humanoide de 11 huesos o un cuadrúpedo de 7,
+con arma, escudo, pelo o casco y colores. `animate(..., presets="all")` le pone las animaciones de
+juego, cada una en su propio clip: quieto (`idle`), caminar (`walk`), correr (`run`), saltar
+(`jump`), atacar (`attack`), recibir golpe (`hit`), morir (`die`) y saludar (`wave`).
+
+```text
+character("caballero", weapon="espada", shield=true, hair="casco", shirt=(0.55, 0.58, 0.62))
+animate("caballero", presets="all")
+character("lobo", kind="cuadrupedo", at=(2, 0, 0), fur=(0.45, 0.45, 0.5))
+animate("lobo", presets=["caminar", "correr", "atacar", "morir"])
+```
+
+```bash
+sculta eval --scene caballero.sculta -o caballero.glb   # Unity y Godot
+sculta eval --scene caballero.sculta -o caballero.blend # Blender, una acción por animación
+```
+
+![Personajes de ejemplo](docs/images/characters/personajes.png)
+
+![Caballero: caminar, correr, atacar, saltar, saludar y morir](docs/images/characters/caballero.gif)
+![Lobo: caminar, correr, saltar, atacar y morir](docs/images/characters/lobo.gif)
+
+Las animaciones son en el lugar (el personaje no avanza): el juego mueve al personaje y elige el
+clip. Todas las animaciones tocan los mismos huesos, así que al pasar de `die` a `idle` el
+personaje vuelve a pararse.
+
+Guía: [docs/how-to/personajes.md](docs/how-to/personajes.md).
+Ejemplos: [examples/characters/](examples/characters/) (caballero, mago, aldeano y lobo).
+
 ### Modificadores y booleanos al estilo de Blender
 
 `deform(...)` dobla, tuerce, afila, estira, aplica cast, suaviza y desplaza con la altura de un

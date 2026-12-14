@@ -665,6 +665,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "load" | "import" => 2,
         "pivot" | "group" => 2,
         "animate" => 1,
+        "character" => 2,
         "smooth" => 3,
         "flat" => 1,
         "between" => 2,
@@ -794,6 +795,7 @@ const CALL_NAMES: &[&str] = &[
     "remove",
     "group",
     "animate",
+    "character",
     "inst",
     "instance",
     "between",
@@ -973,7 +975,11 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "group" => &["path", "name", "parts", "children", "pivot"],
         "animate" => &[
             "target", "part", "group", "times", "time", "move", "rot", "rotate", "scale", "interp",
-            "clip", "preset", "axis", "duration", "amount", "clear",
+            "clip", "preset", "presets", "action", "actions", "axis", "duration", "amount", "clear",
+        ],
+        "character" => &[
+            "name", "kind", "height", "at", "style", "hair", "hair_color", "weapon", "shield", "skin", "shirt",
+            "pants", "shoes", "eyes", "metal", "wood", "fur", "nose",
         ],
         "inst" | "instance" => &[
             "part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent",
@@ -1200,6 +1206,9 @@ impl<'a> Parser<'a> {
             .get("interp")
             .map(|v| v.as_str(ctx).and_then(|s| Interp::parse(s).map_err(|e| format!("{ctx}: {e}"))))
             .transpose()?;
+        if let Some(n) = self.eval_character_actions(&target, kw, ctx)? {
+            return Ok(Val::Num(n as f64));
+        }
         let mut tracks: Vec<AnimTrack> = Vec::new();
         if let Some(p) = kw.get("preset") {
             let name = p.as_str(ctx)?;
@@ -1300,6 +1309,159 @@ impl<'a> Parser<'a> {
             ));
         }
         Ok(Val::Num(n as f64))
+    }
+
+    /// `character("name", kind=, ...)`: builds the parts and bone groups of a game character.
+    fn eval_character(
+        &mut self,
+        pos: &[Val],
+        kw: &HashMap<String, Val>,
+        ctx: &str,
+    ) -> Result<Val, String> {
+        use sculta_core::character::{self as ch, Hair, Kind, Options, Style, Weapon};
+        let name = pos
+            .first()
+            .or_else(|| kw.get("name"))
+            .ok_or(format!("{ctx}: missing character name, e.g. character(\"hero\")"))?
+            .as_str(ctx)?
+            .to_string();
+        let kind = match kw.get("kind").or_else(|| pos.get(1)) {
+            Some(v) => Kind::parse(v.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?,
+            None => Kind::Humanoid,
+        };
+        let mpu = self.scene.unit.meters_per_unit();
+        let mut o = Options::new(kind, mpu);
+        if let Some(v) = kw.get("height") {
+            o.height = v.as_num(ctx)?;
+        }
+        if let Some(v) = kw.get("at") {
+            o.at = v.as_vec3(ctx)?;
+        }
+        if let Some(v) = kw.get("style") {
+            o.style = Style::parse(v.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
+        }
+        if kind == Kind::Quadruped {
+            if let Some(k) = ["weapon", "shield"].iter().find(|k| kw.contains_key(**k)) {
+                return Err(format!("{ctx}: {k}= is for a humanoid character"));
+            }
+            if matches!(kw.get("hair"), Some(Val::Str(s)) if !s.starts_with('#')) {
+                return Err(format!("{ctx}: hair= styles are for a humanoid character; colour a quadruped with fur="));
+            }
+        }
+        if let Some(v) = kw.get("hair") {
+            // A colour gives the hair colour; a word gives the style.
+            match v {
+                Val::Str(s) if !s.starts_with('#') => {
+                    o.hair = Hair::parse(s).map_err(|e| format!("{ctx}: {e}"))?;
+                }
+                other => o.colors.push(("hair".into(), other.as_color3(ctx)?)),
+            }
+        }
+        if let Some(v) = kw.get("hair_color") {
+            o.colors.push(("hair".into(), v.as_color3(ctx)?));
+        }
+        if let Some(v) = kw.get("weapon") {
+            o.weapon = Weapon::parse(v.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
+        }
+        if let Some(v) = kw.get("shield") {
+            o.shield = v.as_bool(ctx)?;
+        }
+        for key in ch::COLOR_KEYS {
+            if *key == "hair" {
+                continue;
+            }
+            if let Some(v) = kw.get(*key) {
+                o.colors.push((key.to_string(), v.as_color3(ctx)?));
+            }
+        }
+        if self.scene.group_paths().iter().any(|g| g == &name || g.starts_with(&format!("{name}/"))) {
+            return Err(format!(
+                "{ctx}: a group '{name}' already exists; give the character another name"
+            ));
+        }
+        let src = ch::source(&name, &o).map_err(|e| format!("{ctx}: {e}"))?;
+        let before = self.scene.part_names().len();
+        eval_pipe_inner(self.scene, &src).map_err(|e| format!("{ctx}: {e}"))?;
+        Ok(Val::Num((self.scene.part_names().len() - before) as f64))
+    }
+
+    /// `animate("hero", preset="walk")` on a character: one clip per action, on its bones.
+    /// Returns `None` when the call is not a character action.
+    fn eval_character_actions(
+        &mut self,
+        target: &str,
+        kw: &HashMap<String, Val>,
+        ctx: &str,
+    ) -> Result<Option<usize>, String> {
+        use sculta_core::animation::AnimTrack;
+        use sculta_core::character as ch;
+        let list_val = kw
+            .get("presets")
+            .or_else(|| kw.get("actions"))
+            .or_else(|| kw.get("action"))
+            .or_else(|| kw.get("preset"));
+        let Some(list_val) = list_val else { return Ok(None) };
+        let mut names: Vec<String> = match list_val {
+            Val::List(items) => items.iter().map(|v| v.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+            v => vec![v.as_str(ctx)?.to_string()],
+        };
+        let wants_all = names.iter().any(|n| matches!(n.trim().to_ascii_lowercase().as_str(), "all" | "todas" | "todo" | "todos"));
+        let is_action = |n: &str| ch::action_name(n).is_some();
+        let root = target.trim().trim_matches('/').to_string();
+        let kind = ch::detect(&root, &self.scene.group_paths());
+        if !wants_all && !names.iter().any(|n| is_action(n)) {
+            return Ok(None);
+        }
+        let Some(kind) = kind else {
+            return Err(format!(
+                "{ctx}: '{root}' is not a character: actions like {} need the bones that character(\"{root}\") makes ({} for a humanoid)",
+                ch::ACTIONS.join(", "),
+                ch::Kind::Humanoid.bones().iter().map(|b| format!("{root}/{b}")).take(3).collect::<Vec<_>>().join(", ")
+            ));
+        };
+        if wants_all {
+            names = kind.actions().iter().map(|s| s.to_string()).collect();
+        }
+        if let Some(bad) = names.iter().find(|n| !is_action(n)) {
+            return Err(format!("{ctx}: unknown action '{bad}' ({})", kind.actions().join(", ")));
+        }
+        for k in ["times", "time", "move", "rot", "rotate", "scale", "axis"] {
+            if kw.contains_key(k) {
+                return Err(format!("{ctx}: {k}= does not go with a character action; animate a bone such as \"{root}/hips\" with times= for your own keys"));
+            }
+        }
+        let clip_kw = kw.get("clip").map(|v| v.as_str(ctx).map(|s| s.trim().to_string())).transpose()?;
+        if clip_kw.is_some() && names.len() > 1 {
+            return Err(format!("{ctx}: clip= names one action; each action in a list gets its own clip"));
+        }
+        let duration = kw.get("duration").map(|v| v.as_num(ctx)).transpose()?;
+        let amount = kw.get("amount").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(1.0);
+        let z_of = |p: Option<sculta_core::Pivot>| match p {
+            Some(sculta_core::Pivot::Point(p)) => Some(p[2]),
+            _ => None,
+        };
+        let k = match (
+            z_of(self.scene.group_pivot(&root)),
+            z_of(self.scene.group_pivot(&format!("{root}/{}", ch::scale_bone(kind)))),
+        ) {
+            (Some(r), Some(b)) => ch::motion_scale(kind, r, b),
+            _ => 1.0 / self.scene.unit.meters_per_unit(),
+        };
+        let mut count = 0;
+        for n in &names {
+            let action = ch::action_name(n).unwrap_or("idle");
+            let d = duration.unwrap_or_else(|| ch::default_duration(kind, action));
+            let tracks = ch::motion(kind, action, d, amount, k).map_err(|e| format!("{ctx}: {e}"))?;
+            let clip = clip_kw.clone().unwrap_or_else(|| action.to_string());
+            for t in tracks {
+                let target = if t.bone.is_empty() { root.clone() } else { format!("{root}/{}", t.bone) };
+                self.scene
+                    .set_animation(AnimTrack { clip: clip.clone(), target, path: t.path, times: t.times, values: t.values, interp: t.interp })
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                count += 1;
+            }
+        }
+        Ok(Some(count))
     }
 
     fn enter(&mut self) -> Result<(), String> {
@@ -2737,6 +2899,7 @@ impl<'a> Parser<'a> {
                 return Ok(Val::Bool(true));
             }
             "animate" => return self.eval_animate(&pos, &kw, &ctx),
+            "character" => return self.eval_character(&pos, &kw, &ctx),
             "group" => {
                 let path = pos
                     .first()

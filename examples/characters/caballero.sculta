@@ -1,0 +1,5 @@
+# Caballero: humanoide con casco, espada y escudo, listo para un juego.
+# character() crea las piezas y los huesos (caballero/hips, caballero/hips/spine, ...).
+# animate(..., presets="all") le pone todas las animaciones, una por clip.
+character("caballero", weapon="espada", shield=true, hair="casco", shirt=(0.55,0.58,0.62), pants=(0.25,0.22,0.2), metal=(0.75,0.77,0.8))
+animate("caballero", presets="all")

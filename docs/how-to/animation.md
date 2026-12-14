@@ -7,6 +7,9 @@ trabajando la animación ahí.
 
 ![Modelos animados de ejemplo](../images/animated/montage.gif)
 
+Para personajes de videojuego con esqueleto y animaciones como caminar, correr o atacar, mira
+[personajes](personajes.md).
+
 ## Uso rápido
 
 ```text

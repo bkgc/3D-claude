@@ -1857,6 +1857,11 @@ impl Scene {
             || self.instances.values().flatten().any(|i| i.group.as_deref().is_some_and(in_group))
     }
 
+    /// The pivot set on a group with `group(..., pivot=)`, if any.
+    pub fn group_pivot(&self, group: &str) -> Option<Pivot> {
+        self.group_pivots.get(&Self::group_path(group)).copied()
+    }
+
     /// Group paths that hold at least one part or instance, for messages.
     pub fn group_paths(&self) -> Vec<String> {
         let mut out: BTreeSet<String> = BTreeSet::new();
