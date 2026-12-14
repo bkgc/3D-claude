@@ -1,6 +1,6 @@
-> **3D-claude** — este repositorio es un fork de [Sculta](https://github.com/wrong-nebula/sculta) (copyright de sus autores, licencia GPL-3.0-or-later) que conserva todo su historial. Encima de Sculta, 3D-claude añade shaders procedurales para generar texturas al estilo de los nodos de Blender, animación por keyframes y modificadores de deformación y booleanos como los de Blender, todo exportable a `.blend` para seguir trabajándolo. Ejemplos abajo, en [3D-claude: ejemplos](#3d-claude-ejemplos). Todo el repositorio, incluido lo que se agregue, se distribuye bajo la misma licencia GPL-3.0-or-later (ver [LICENSE](LICENSE)).
+> **3D-claude** — este repositorio es un fork de [Sculta](https://github.com/wrong-nebula/sculta) (copyright de sus autores, licencia GPL-3.0-or-later) que conserva todo su historial. Encima de Sculta, 3D-claude añade shaders procedurales para generar texturas al estilo de los nodos de Blender, animación por keyframes, modificadores de deformación y booleanos como los de Blender, y lectura de modelos FBX con variantes de color y textura, todo exportable a `.blend` para seguir trabajándolo. Ejemplos abajo, en [3D-claude: ejemplos](#3d-claude-ejemplos). Todo el repositorio, incluido lo que se agregue, se distribuye bajo la misma licencia GPL-3.0-or-later (ver [LICENSE](LICENSE)).
 >
-> *This repository is a fork of [Sculta](https://github.com/wrong-nebula/sculta) by its original authors, kept with its full history and distributed under GPL-3.0-or-later. 3D-claude adds procedural shaders, keyframe animation and Blender-style modifiers on top, all exportable to `.blend`.*
+> *This repository is a fork of [Sculta](https://github.com/wrong-nebula/sculta) by its original authors, kept with its full history and distributed under GPL-3.0-or-later. 3D-claude adds procedural shaders, keyframe animation, Blender-style modifiers and FBX import with palette-texture variants on top, all exportable to `.blend`.*
 
 ## 3D-claude: ejemplos
 
@@ -105,6 +105,29 @@ Boolean (los cortadores quedan en la colección `Sculta cutters`) y `roca` con u
 
 Guía: [docs/how-to/modifiers.md](docs/how-to/modifiers.md).
 Ejemplos: [examples/modifiers/](examples/modifiers/).
+
+### Modelos FBX y texturas de paleta
+
+`load()` lee FBX binarios (Blender, Unity, Maya, packs de juegos) con sus materiales, UVs y
+texturas. Para packs que pintan todo con una sola textura de paleta, como KayKit, `recolor` cambia
+un color, `retexture` cambia la paleta completa y `atlas` pinta modelos nuevos con esa misma
+paleta, para que combinen con los originales.
+
+```text
+silla_roja = load("chair_A.fbx") | recolor(from="#62a0d0", to="#c8443c")
+sofa       = load("couch.fbx") | retexture("paleta_lavanda.png") | move(2, 0, 0)
+taburete   = cyl(0.34, 0.12, z0=0.66) | bevel(all, 0.035) | atlas("furniturebits_texture.png", color="#62a0d0")
+```
+
+```bash
+cd examples/kaykit
+sculta eval --no-strict --scene variantes.sculta -o variantes.glb   # --no-strict: los modelos de juego son abiertos
+```
+
+![Modelos nuevos con la paleta KayKit](docs/images/fbx/nuevos_modelos.png)
+
+Guía: [docs/how-to/fbx-y-paletas.md](docs/how-to/fbx-y-paletas.md).
+Ejemplos: [examples/kaykit/](examples/kaykit/) (modelos de KayKit Furniture Bits, CC0, Kay Lousberg).
 
 ### Desde Claude
 

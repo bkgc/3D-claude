@@ -196,13 +196,16 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "tangents" => Some("tangents(mode=\"mikk\"|\"radial\", origin=(x,y,z), axis=z)"),
         "decal_anchor" | "anchor" => Some("decal_anchor(name, size=(w,h[,d]), at=(x,y,z), normal=(0,0,1), up=(0,1,0), mode=)"),
         "shader" => Some("shader(\"rock\"|\"graph.json\"|\"{...json...}\", size=512, tile=1m, faces=, name=, seed=, bump=)"),
+        "recolor" => Some("recolor(from=\"#rrggbb\"|(r,g,b), to=\"#rrggbb\"|(r,g,b), tol=30)"),
+        "retexture" => Some("retexture(\"image.png\"|\"image.jpg\")"),
+        "atlas" => Some("atlas(\"palette.png\", color=\"#rrggbb\"|(r,g,b), gradient=true|false|0..1)"),
         "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)"),
         "decimate" | "lod" => Some("decimate(ratio=0.5, faces=)"),
         "remesh" => Some("remesh(voxel_size=0.0)"),
         "bisect" => Some("bisect(normal=(0,0,1), offset=0.0, clear_inner=false)"),
         "load_scene" => Some("load_scene(\"path.glb\", yup=, frames=)"),
         "load_solid" => Some("load_solid(\"path.glb\", yup=)"),
-        "load" | "import" => Some("load(\"path.glb|obj|stl\", yup=)"),
+        "load" | "import" => Some("load(\"path.glb|fbx|obj|stl\", yup=)"),
         "group" => Some("group(\"parent/child\") or group(\"parent/child\", [\"a\", \"b\"])"),
         "animate" => Some("animate(\"part|group/path\", times=[0,1,...], move=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=[s|(sx,sy,sz),...], interp=\"linear\"|\"step\"|\"ease\", clip=) or animate(\"target\", preset=\"spin\"|\"bob\"|\"swing\"|\"pulse\", axis=z, duration=, amount=)"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
@@ -238,13 +241,16 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `tangents(mode=\"mikk\"|\"radial\", origin=, axis=)` — emit glTF `TANGENT` (`VEC4`); `\"radial\"` infers revolution axis for spun-metal anisotropy\n\
              - `vcolor(color=, low=, high=, axis=z, sun=, shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)` — bake per-corner vertex colors (gradients, directional/toon ramps, base/underside AO) exported as glTF 2.0 `COLOR_0`\n\
              - `decimate(ratio=0.5, faces=)` — Link-Condition QEM LOD reduction keeping WT=ok NM=0\n\
-             - `shader(\"rock\"|\"graph.json\"|\"{json}\", size=512, tile=1m, faces=, name=, seed=, bump=)` — bake a procedural node-graph shader (presets: rock wood marble bricks rusty_metal lava stone_tiles grass checker; `sculta shader --reference` lists nodes) to albedo/normal/metallic-roughness/emission PNGs embedded in the GLB material; faces without UVs get box-projected UVs, one repeat per `tile`. Apply it after modeling ops"
+             - `shader(\"rock\"|\"graph.json\"|\"{json}\", size=512, tile=1m, faces=, name=, seed=, bump=)` — bake a procedural node-graph shader (presets: rock wood marble bricks rusty_metal lava stone_tiles grass checker; `sculta shader --reference` lists nodes) to albedo/normal/metallic-roughness/emission PNGs embedded in the GLB material; faces without UVs get box-projected UVs, one repeat per `tile`. Apply it after modeling ops\n\
+             - `recolor(from=\"#rrggbb\", to=\"#rrggbb\", tol=30)` — change one colour of a part's textures (a whole palette swatch, keeping its gradient) and plain material colours; the part gets its own image\n\
+             - `retexture(\"image.png\")` — swap a part's base-colour image (PNG/JPEG), keeping its UVs (e.g. another palette of a game asset pack)\n\
+             - `atlas(\"palette.png\", color=\"#rrggbb\", gradient=true|false|0..1)` — give a part UVs into the swatch of that colour of a palette image, so new geometry matches imported models (KayKit-style packs); booleans keep the UVs"
         ),
         "remesh" => Ok(
             "Sculta-Pipe // Remesh, Bisect & Import:\n\
              - `remesh(voxel_size=0.0)` — Surface Nets voxel remesh (0 = auto diag/28; heals dirty/multi-shell meshes to watertight)\n\
              - `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)` — plane cut with a planar cap unless an existing opening survives\n\
-             - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in sculta-server)\n\
+             - `load(\"path.glb|fbx|obj|stl\")` — import external 3D asset (or uploaded key in sculta-server)\n\
              - `features(part)` — compile & cache compact CAD facts (planes, bores/bosses, symmetry, wall thickness)"
         ),
         "scene" => Ok(
@@ -515,7 +521,7 @@ mod tests {
 
         let e_load = eval_script(&mut s, Dialect::Pipe, "a = load()").unwrap_err();
         assert!(
-            e_load.contains("(usage: load(\"path.glb|obj|stl\", yup=))"),
+            e_load.contains("(usage: load(\"path.glb|fbx|obj|stl\", yup=))"),
             "{e_load}"
         );
     }

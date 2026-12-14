@@ -407,10 +407,10 @@ impl Scene {
     ) -> Result<PolyMesh, String> {
         let ext = Path::new(path_or_key).extension().and_then(|s| s.to_str());
         let is_glb = ext.map_or(self.assets.contains_key(path_or_key), |e| {
-            e.eq_ignore_ascii_case("glb")
+            e.eq_ignore_ascii_case("glb") || e.eq_ignore_ascii_case("fbx")
         });
         let mut mesh = if is_glb {
-            crate::import::read_glb_with_warnings(&self.glb_source(path_or_key)?, yup, warnings)?
+            crate::import::read_glb_with_warnings(&self.glb_source(path_or_key, warnings)?, yup, warnings)?
         } else if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::import_mesh_bytes_with_opts(bytes, ext.unwrap_or("glb"), yup)?
         } else {
@@ -435,6 +435,20 @@ impl Scene {
         }
         let path = self.resolve_import_path(path_or_key)?;
         std::fs::read_to_string(&path).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
+    }
+
+    /// Read a binary asset (for example a texture image): an uploaded asset by key, or a file
+    /// under the same sandbox rules as mesh imports, up to 32 MiB.
+    pub fn read_binary_asset(&self, path_or_key: &str) -> Result<Vec<u8>, String> {
+        if let Some(bytes) = self.assets.get(path_or_key) {
+            return Ok(bytes.to_vec());
+        }
+        let path = self.resolve_import_path(path_or_key)?;
+        let meta = std::fs::metadata(&path).map_err(|e| format!("cannot read '{path_or_key}': {e}"))?;
+        if meta.len() > 32 * 1024 * 1024 {
+            return Err(format!("'{path_or_key}' is larger than 32 MiB"));
+        }
+        std::fs::read(&path).map_err(|e| format!("cannot read '{path_or_key}': {e}"))
     }
 
     fn resolve_import_path(&self, path_or_key: &str) -> Result<std::path::PathBuf, String> {
@@ -520,11 +534,59 @@ impl Scene {
         self.read_scene_parts(path_or_key, yup, None, &mut GlbImportWarnings::default())
     }
 
-    fn glb_source(&self, path: &str) -> Result<std::borrow::Cow<'_, [u8]>, String> {
-        if let Some(bytes) = self.assets.get(path) {
-            return Ok(std::borrow::Cow::Borrowed(bytes));
+    /// The glTF binary bytes for a `.glb` or `.fbx` asset or file. FBX is converted on the fly
+    /// (see [`crate::fbx`]) and what it could not keep is added to `warnings`.
+    fn glb_source(&self, path: &str, warnings: &mut GlbImportWarnings) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+        let is_fbx = Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("fbx"));
+        let bytes: std::borrow::Cow<'_, [u8]> = if let Some(bytes) = self.assets.get(path) {
+            std::borrow::Cow::Borrowed(&bytes[..])
+        } else if is_fbx {
+            let file = self.resolve_import_path(path)?;
+            std::borrow::Cow::Owned(std::fs::read(&file).map_err(|e| format!("read {}: {e}", file.display()))?)
+        } else {
+            return crate::import::read_glb_file(&self.resolve_import_path(path)?).map(std::borrow::Cow::Owned);
+        };
+        if !is_fbx && !crate::fbx::is_binary_fbx(&bytes) {
+            return Ok(bytes);
         }
-        crate::import::read_glb_file(&self.resolve_import_path(path)?).map(std::borrow::Cow::Owned)
+        let (glb, notes) = crate::fbx::fbx_to_glb(&bytes, &|names| self.find_fbx_image(path, names))?;
+        warnings.fbx(notes);
+        Ok(std::borrow::Cow::Owned(glb))
+    }
+
+    /// Find a texture an FBX file names. Exporters usually write an absolute path from the
+    /// machine that made the file, so the file name alone is looked for among the assets, next
+    /// to the FBX file and in a `textures`/`texture` folder beside it or one level up. Files are
+    /// read under the same sandbox rules as imports.
+    fn find_fbx_image(&self, fbx_path: &str, names: &[String]) -> Option<Vec<u8>> {
+        let dir = Path::new(fbx_path).parent().unwrap_or(Path::new(""));
+        let mut keys: Vec<String> = Vec::new();
+        for name in names {
+            let rel = name.replace('\\', "/");
+            let base = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+            if base.is_empty() {
+                continue;
+            }
+            for key in [base.clone(), rel.clone(), dir.join(&base).to_string_lossy().into_owned()] {
+                if let Some(bytes) = self.assets.get(key.as_str()) {
+                    return Some(bytes.to_vec());
+                }
+            }
+            if !rel.starts_with('/') && !rel.contains(':') {
+                keys.push(dir.join(&rel).to_string_lossy().into_owned());
+            }
+            for sub in ["", "textures", "texture", "../textures", "../texture"] {
+                keys.push(dir.join(sub).join(&base).to_string_lossy().into_owned());
+            }
+        }
+        if !self.allow_fs_import {
+            return None;
+        }
+        keys.iter().find_map(|key| {
+            let file = self.resolve_import_path(key).ok()?;
+            let meta = std::fs::metadata(&file).ok()?;
+            (meta.is_file() && meta.len() <= 32 * 1024 * 1024).then(|| std::fs::read(&file).ok()).flatten()
+        })
     }
 
     fn read_scene_parts(
@@ -534,7 +596,7 @@ impl Scene {
         frames: Option<&mut crate::import::GroupFrames>,
         warnings: &mut GlbImportWarnings,
     ) -> Result<Vec<(String, String, PolyMesh)>, String> {
-        let bytes = self.glb_source(path_or_key)?;
+        let bytes = self.glb_source(path_or_key, warnings)?;
         let mut parts = crate::import::read_glb_geometry(&bytes, yup, true, frames, warnings)?;
         let scale = 1.0 / self.unit.meters_per_unit();
         if scale != 1.0 {

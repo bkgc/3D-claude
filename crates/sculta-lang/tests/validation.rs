@@ -343,14 +343,14 @@ fn pipe_unknown_names_get_a_suggestion_and_the_accepted_list() {
 
 #[test]
 fn pipe_load_of_a_step_file_names_the_sculta_cad_import() {
-    // Core load() reads .glb, .obj and .stl. STEP import lives in the opt-in sculta-cad, so the
+    // Core load() reads .glb, .fbx, .obj and .stl. STEP import lives in the opt-in sculta-cad, so the
     // error names the command that turns the file into something load() reads.
     for ext in ["step", "STP"] {
         let path = std::env::temp_dir().join(format!("sculta_load_step_{}.{ext}", std::process::id()));
         std::fs::write(&path, "ISO-10303-21;\nEND-ISO-10303-21;\n").expect("write the STEP file");
         let e = pipe_err(&format!("p = load({:?})", path.to_string_lossy()));
         let _ = std::fs::remove_file(&path);
-        assert!(e.contains("(supported: .glb, .obj, .stl)"), "{e}");
+        assert!(e.contains("(supported: .glb, .fbx, .obj, .stl)"), "{e}");
         assert!(e.contains("sculta-cad import-step"), "{e}");
     }
 }

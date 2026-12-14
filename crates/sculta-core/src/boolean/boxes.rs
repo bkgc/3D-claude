@@ -29,10 +29,18 @@ fn vertex(mesh: &mut PolyMesh, p: Vec3) -> usize {
         .unwrap_or_else(|| mesh.add_vert(p))
 }
 
+/// Give a split face the colors and UVs of its source face, at its new corners.
 fn recolor(face: &mut Face, verts: &[Vec3], src: Option<&ColorSrc>) {
     face.colors.clear();
+    face.uvs.clear();
     if let Some(src) = src {
-        face.colors.extend(face.verts.iter().map(|&vi| src.color_at(verts[vi])));
+        let (colors, uvs): (Vec<_>, Vec<_>) = face.verts.iter().map(|&vi| src.attrs_at(verts[vi])).unzip();
+        if src.has_colors {
+            face.colors = colors;
+        }
+        if src.has_uvs {
+            face.uvs = uvs;
+        }
     }
 }
 
@@ -60,7 +68,6 @@ fn keep_face(out: &mut PolyMesh, source: &Face, verts: &[Vec3], colors: Option<&
         face.verts.extend(cuts);
     }
     if face.verts.len() != 4 {
-        face.uvs.clear();
         recolor(&mut face, &out.verts, colors);
     }
     out.faces.push(face);

@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
-const MAX_IMPORT_FACES: usize = 200_000;
+pub(crate) const MAX_IMPORT_FACES: usize = 200_000;
 
 fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
     let inv = crate::invariants::MeshInvariants::compute(mesh);
@@ -665,11 +665,21 @@ fn rigid_frame(m: [[f64; 4]; 4], yup: bool) -> Option<crate::instancing::Trs> {
     Some(frame)
 }
 
-/// Distinct texture losses from the primitives actually loaded, in encounter order.
+/// Distinct texture losses from the primitives actually loaded, in encounter order, and what
+/// an FBX file held that its conversion could not keep.
 #[derive(Default)]
-pub struct GlbImportWarnings(Vec<&'static str>);
+pub struct GlbImportWarnings(Vec<&'static str>, Vec<String>);
 
 impl GlbImportWarnings {
+    /// Note what an FBX file held that was not kept.
+    pub(crate) fn fbx(&mut self, notes: Vec<String>) {
+        for note in notes {
+            if !self.1.contains(&note) {
+                self.1.push(note);
+            }
+        }
+    }
+
     fn record(&mut self, kind: &'static str) {
         if !self.0.contains(&kind) {
             self.0.push(kind);
@@ -698,7 +708,12 @@ impl GlbImportWarnings {
 
     /// Format one diagnostic after a successful import.
     pub fn message(&self) -> Option<String> {
-        (!self.0.is_empty()).then(|| format!("GLB features not kept on import: {}", self.0.join(", ")))
+        let glb = (!self.0.is_empty()).then(|| format!("GLB features not kept on import: {}", self.0.join(", ")));
+        let fbx = (!self.1.is_empty()).then(|| format!("FBX features not kept on import: {}", self.1.join(", ")));
+        match (glb, fbx) {
+            (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+            (a, b) => a.or(b),
+        }
     }
 }
 
@@ -1408,14 +1423,15 @@ pub(crate) fn step_import_hint(ext: &str) -> Option<String> {
     ))
 }
 
-/// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.
+/// Import mesh bytes by format extension (`glb`, `fbx`, `obj`, `stl`) with optional `yup` override for `.glb`.
 pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -> Result<PolyMesh, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => read_glb_bytes_with_opts(bytes, yup),
         "obj" => read_obj_bytes(bytes),
         "stl" => read_stl_bytes(bytes),
+        "fbx" => read_glb_bytes_with_opts(&crate::fbx::fbx_to_glb(bytes, &|_| None)?.0, yup),
         other => {
-            let mut error = format!("unsupported import extension '.{other}' (supported: .glb, .obj, .stl)");
+            let mut error = format!("unsupported import extension '.{other}' (supported: .glb, .fbx, .obj, .stl)");
             if other == "3mf" {
                 error.push_str(". 3MF is export-only. To reload at the same scale, export .glb from the original model and use the same scene unit.");
             } else if let Some(hint) = step_import_hint(other) {

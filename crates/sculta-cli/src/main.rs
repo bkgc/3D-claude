@@ -40,7 +40,7 @@ fn command_usage(cmd: &str) -> Option<String> {
         "draw" => format!(
             "{SCRIPT_OPTIONS} (--out|-o|--draw) SVG [--render PNG] {PREVIEW_OPTIONS} [file|-]"
         ),
-        "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>".into(),
+        "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|fbx|obj|stl)>".into(),
         "spec" => "[--dialect|-d pipe|compact] [--topic|-t TOPIC | TOPIC] [--gbnf]".into(),
         "shader" => shader_cmd::USAGE.into(),
         "version" => return Some("sculta version | sculta --version | sculta -V".into()),
@@ -262,7 +262,7 @@ fn main() {
                 }
             }
             let Some(path_str) = mesh_file else {
-                eprintln!("ERR: `sculta inspect` requires a mesh file (.glb, .obj, or .stl)");
+                eprintln!("ERR: `sculta inspect` requires a mesh file (.glb, .fbx, .obj, or .stl)");
                 process::exit(2);
             };
             let path = PathBuf::from(&path_str);
@@ -271,7 +271,7 @@ fn main() {
             scene.unit = unit;
             // A GLB with several nodes is welded node by node, as `eval --scene` wrote it, so two
             // parts that touch do not share a vertex and each node is checked on its own.
-            let is_glb = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+            let is_glb = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb") || e.eq_ignore_ascii_case("fbx"));
             let loaded = match is_glb.then(|| scene.load_glb_parts(&path_str, yup)) {
                 Some(Ok(parts)) => {
                     let mut parts = parts.into_iter();

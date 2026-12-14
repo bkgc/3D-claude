@@ -1,0 +1,46 @@
+# Modelos nuevos con la estética de KayKit Furniture Bits: formas simples con bordes suaves,
+# pintadas con la misma paleta (furniturebits_texture.png, CC0, Kay Lousberg).
+# atlas(paleta, color=...) busca la franja de ese color en la imagen y le da al modelo las UVs
+# para usarla, con el degradado de la franja de abajo hacia arriba (gradient=false lo apaga).
+# Corre desde esta carpeta:
+#   sculta eval --no-strict --scene nuevos_modelos.sculta -o nuevos_modelos.glb
+# Los nombres que empiezan con _ son piezas auxiliares y no se exportan solas.
+
+paleta = "furniturebits_texture.png"
+azul = "#62a0d0"
+madera = "#9b5a45"
+madera_clara = "#b17052"
+
+# Taburete: asiento azul y cuatro patas de madera.
+_asiento = cyl(0.34, 0.12, segs=24, z0=0.66) | bevel(all, 0.035, segs=3) | atlas(paleta, color=azul)
+_patas = union([box(0.09, 0.09, 0.7, z0=0) | bevel(vertical, 0.025, segs=2) | move(0.18 * x, 0.18 * y, 0)
+                for (x, y) in [(1, 1), (-1, 1), (1, -1), (-1, -1)]])
+       | atlas(paleta, color=madera)
+taburete = _asiento | add(_patas)
+
+# Mesa redonda: cubierta de madera clara sobre un pie central.
+_cubierta = cyl(0.55, 0.08, segs=32, z0=0.72) | bevel(all, 0.03, segs=2) | atlas(paleta, color=madera_clara)
+_pie = cyl(0.07, 0.7, segs=16, z0=0.04) | atlas(paleta, color=madera)
+_base = cyl(0.28, 0.06, segs=24, z0=0) | bevel(all, 0.02, segs=2) | atlas(paleta, color=madera)
+mesa_redonda = _cubierta | add(_pie) | add(_base) | move(1.5, 0, 0)
+
+# Librero con libros de colores de la paleta.
+_lados = union([box(0.08, 0.4, 1.6, z0=0) | bevel(vertical, 0.02) | move(0.56 * s, 0, 0) for s in [-1, 1]])
+_repisas = union([box(1.04, 0.38, 0.06, z0=z) for z in [0.02, 0.54, 1.06, 1.54]])
+_mueble = _lados | add(_repisas) | atlas(paleta, color=madera)
+_libros_azules = union([box(0.08, 0.28, 0.36, z0=0.08) | move(-0.4 + 0.09 * i, 0, 0) for i in range(4)])
+               | atlas(paleta, color=azul)
+_libros_amarillos = union([box(0.08, 0.26, 0.32, z0=0.6) | move(0.1 + 0.09 * i, 0, 0) for i in range(3)])
+                  | atlas(paleta, color="#f9aa4e")
+_libros_verdes = union([box(0.08, 0.3, 0.38, z0=1.12) | move(-0.3 + 0.09 * i, 0, 0) for i in range(5)])
+               | atlas(paleta, color="#52aa48")
+librero = _mueble | add(_libros_azules) | add(_libros_amarillos) | add(_libros_verdes) | move(3.1, 0, 0)
+
+# Maceta con cactus.
+_maceta = cone(0.16, 0.22, 0.32, segs=24, z0=0) | bevel(all, 0.02, segs=2) | atlas(paleta, color="#c36532")
+_tallo = sphere(0.12, segs=16, rings=10) | scale(1, 1, 2.4) | move(0, 0, 0.55) | atlas(paleta, color="#52aa48")
+_brazo = sphere(0.07, segs=12, rings=8) | scale(1, 1, 1.8) | move(0.13, 0, 0.62) | atlas(paleta, color="#52aa48")
+cactus = _maceta | add(_tallo) | add(_brazo) | move(4.6, 0, 0)
+
+# Junto a un modelo original importado, para comparar.
+silla = load("chair_A.fbx") | move(-1.3, 0, 0)

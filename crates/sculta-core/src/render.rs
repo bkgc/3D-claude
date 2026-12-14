@@ -1172,6 +1172,16 @@ fn render_framebuffer(
         None
     };
 
+    // Imported base-colour images (an FBX or glTF palette atlas) are sampled at each corner, so
+    // the preview shows their colours. Procedural shaders keep their average tint instead.
+    let atlases: Vec<Option<crate::png::Image>> = mesh
+        .materials
+        .iter()
+        .map(|m| {
+            let tex = m.base_color_tex.as_ref().filter(|_| m.tex_preview_color.is_none())?;
+            (tex.mime == "image/png").then(|| crate::png::decode_png(&tex.data).ok()).flatten()
+        })
+        .collect();
     let mut tris: Vec<RenderTri> = Vec::with_capacity(mesh.faces.len() * 2);
     let mut translucent_faces = Vec::new();
     let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
@@ -1202,8 +1212,25 @@ fn render_framebuffer(
                 ([0.66, 0.75, 0.86], [0.0, 0.0, 0.0], 1.0, false)
             };
         let has_mat = material.is_some();
-        let has_colors = !f.colors.is_empty() && f.colors.len() == f.verts.len();
-        if has_colors {
+        // Corner texels, taken a little toward the face's UV centre so a corner on the edge of a
+        // palette swatch does not pick up its neighbour.
+        let texels: Option<smallvec::SmallVec<[[f32; 3]; 4]>> = atlases
+            .get(f.mat_id as usize)
+            .and_then(Option::as_ref)
+            .filter(|_| f.uvs.len() == f.verts.len() && !f.uvs.is_empty())
+            .map(|img| {
+                let k = 1.0 / f.uvs.len() as f32;
+                let c = f.uvs.iter().fold([0.0f32; 2], |a, uv| [a[0] + uv[0] * k, a[1] + uv[1] * k]);
+                f.uvs
+                    .iter()
+                    .map(|uv| {
+                        let px = img.sample(uv[0] * 0.85 + c[0] * 0.15, uv[1] * 0.85 + c[1] * 0.15);
+                        [0, 1, 2].map(|i| f32::from(px[i]) / 255.0)
+                    })
+                    .collect()
+            });
+        let has_colors = texels.is_some() || (!f.colors.is_empty() && f.colors.len() == f.verts.len());
+        if has_colors && texels.is_none() {
             let inv_n = 1.0 / (f.colors.len() as f32);
             let avg_a = f.colors.iter().map(|c| c[3].clamp(0.0, 1.0) * inv_n).sum::<f32>();
             alpha = if has_mat { (alpha * avg_a).clamp(0.0, 1.0) } else { avg_a };
@@ -1212,6 +1239,14 @@ fn render_framebuffer(
         let corner_rgb = |ci: usize| {
             if !has_colors {
                 return base_rgb;
+            }
+            if let Some(t) = &texels {
+                let t = t[ci];
+                let tinted = [base_rgb[0] * t[0], base_rgb[1] * t[1], base_rgb[2] * t[2]];
+                return match f.colors.get(ci) {
+                    Some(c) if f.colors.len() == f.verts.len() => [0, 1, 2].map(|i| tinted[i] * c[i].clamp(0.0, 1.0)),
+                    _ => tinted,
+                };
             }
             let c = f.colors[ci].map(|v| v.clamp(0.0, 1.0));
             if has_mat {

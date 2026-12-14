@@ -1,0 +1,26 @@
+# Variantes de muebles KayKit importados desde FBX, con la misma paleta de colores.
+# Los modelos y furniturebits_texture.png son de KayKit Furniture Bits (CC0, Kay Lousberg).
+# Corre desde esta carpeta (los modelos de juego vienen abiertos, por eso --no-strict):
+#   sculta eval --no-strict --scene variantes.sculta -o variantes.glb
+#   sculta eval --no-strict --scene variantes.sculta -o variantes.blend
+
+# El original, tal como viene del FBX (la textura se busca junto al archivo).
+silla = load("chair_A.fbx")
+
+# recolor cambia un color de la paleta por otro y conserva el degradado de cada franja.
+silla_roja = load("chair_A.fbx") | recolor(from="#62a0d0", to="#c8443c") | move(1.1, 0, 0)
+
+# Varios cambios seguidos: cojín verde y madera clara.
+silla_verde = load("chair_A.fbx")
+            | recolor(from="#62a0d0", to="#52aa48")
+            | recolor(from="#9b5a45", to="#daae7d")
+            | move(2.2, 0, 0)
+
+# Un modelo nuevo a partir de otro: la silla estirada como banca, con cojín amarillo.
+banca = load("chair_A.fbx") | scale(2.2, 1, 1) | recolor(from="#62a0d0", to="#f9aa4e") | move(4.1, 0, 0)
+
+# retexture cambia la textura completa por otra paleta con el mismo acomodo.
+sofa = load("couch.fbx") | retexture("paleta_lavanda.png") | scale(0.7) | move(1.6, -1.8, 0)
+
+# Un material procedural de 3D-claude en lugar de la paleta.
+mesa = load("table_medium.fbx") | scale(0.5, 0.5, 0.7) | shader("wood", size=256) | move(4.1, -1.8, 0)
