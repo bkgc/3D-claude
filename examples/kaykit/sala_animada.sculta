@@ -1,0 +1,51 @@
+# Sala animada: muebles de KayKit Furniture Bits con colores nuevos, materiales y animaciones.
+# Cada mueble tiene su propio clip, listo para usarlo en un juego (Unity, Godot) o en Blender.
+# Corre desde esta carpeta:
+#   sculta eval --no-strict --scene sala_animada.sculta -o sala_animada.glb
+#   sculta eval --no-strict --scene sala_animada.sculta -o sala_animada.blend
+
+# Mecedora: la silla con brazos, cojín morado; se mece apoyada en el suelo.
+mecedora = load("chair_C.fbx") | recolor(from="#619ecf", to="#8e5bb5") | recolor(from="#4477ba", to="#6a3f8c")
+         | pivot("base")
+animate("mecedora", clip="mecer", times=[0, 1, 2], rot=[(7, 0, 0), (-7, 0, 0), (7, 0, 0)], interp="ease")
+
+# Lámpara de mesa con base dorada y pantalla amarilla que late como si se encendiera.
+lampara = load("lamp_table.fbx") | recolor(from="#4d83c1", to="#e0a83c") | recolor(from="#609dcf", to="#f0c45a")
+        | recolor(from="#eeecea", to="#f7d774") | recolor(from="#e0d7cd", to="#f0c45a")
+        | scale(0.7) | move(1.8, 0, 0) | pivot("base")
+animate("lampara", clip="brillar", preset="pulse", amount=0.06, duration=1)
+
+# Cactus con maceta azul que baila de lado a lado; la subdivisión lo redondea y deja
+# marcados los bordes de la maceta (en Blender llega como modificador Subdivision Surface).
+cactus = load("cactus_medium_A.fbx") | recolor(from="#bf6231", to="#3c7fc4") | subsurf(1, crease=40)
+       | move(5.2, -2, 0) | pivot("base")
+animate("cactus", clip="bailar", preset="swing", axis=y, amount=14, duration=1)
+
+# Mesa de mármol y un libro rojo que flota y gira encima, como un objeto mágico.
+mesa = load("table_small.fbx") | shader("marble", size=256) | move(5.2, 0, 0)
+libro = load("book_single.fbx") | recolor(from="#f5863b", to="#c8443c") | recolor(from="#fbbf5a", to="#e86a5e")
+      | move(5.2, 0, 1.25) | pivot("center")
+animate("libro", clip="flotar", preset="bob", amount=0.12, duration=2)
+animate("libro", clip="flotar", preset="spin", duration=4)
+
+# Cofre mímico: un gabinete de madera procedural que salta y se aplasta al caer.
+cofre = load("cabinet_small.fbx") | shader("wood", size=256) | move(0, -2, 0) | pivot("base")
+animate("cofre", clip="saltar", times=[0, 0.2, 0.5, 0.8, 1], interp="ease",
+        move=[(0, 0, 0), (0, 0, 0), (0, 0, 0.45), (0, 0, 0), (0, 0, 0)],
+        scale=[(1, 1, 1), (1.12, 1.12, 0.82), (0.94, 0.94, 1.1), (1.1, 1.1, 0.86), (1, 1, 1)])
+
+# Almohada de terciopelo, más suave con dos niveles de subdivisión, que rebota.
+almohada = load("pillow_A.fbx") | shader("velvet", size=256) | subsurf(2) | move(1.8, -2, 0.1) | pivot("base")
+animate("almohada", clip="rebotar", times=[0, 0.25, 0.5, 0.75, 1], interp="ease",
+        move=[(0, 0, 0), (0, 0, 0.3), (0, 0, 0.45), (0, 0, 0.3), (0, 0, 0)],
+        scale=[(1.15, 1.15, 0.7), (0.95, 0.95, 1.1), (1, 1, 1), (0.95, 0.95, 1.1), (1.15, 1.15, 0.7)])
+
+# Cuadro con marco de oro que se tambalea.
+cuadro = load("pictureframe_standing_A.fbx") | shader("gold", size=256) | scale(1.4) | move(3.4, -2, 0)
+       | pivot("base")
+animate("cuadro", clip="tambalear", preset="swing", axis=x, amount=6, duration=2)
+
+# Lámpara de pie con pantalla verde que se balancea con la brisa.
+lampara_pie = load("lamp_standing.fbx") | recolor(from="#eeecea", to="#9ad37a") | recolor(from="#e0d7cd", to="#7fbf63")
+            | move(3.4, 0, 0) | pivot("base")
+animate("lampara_pie", clip="brisa", preset="swing", axis=y, amount=4, duration=2)

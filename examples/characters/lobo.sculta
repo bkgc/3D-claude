@@ -1,0 +1,5 @@
+# Lobo: cuadrúpedo con cabeza, cola y cuatro patas que se mueven por separado.
+character("lobo", kind="cuadrupedo", fur=(0.45,0.45,0.5))
+animate("lobo", presets="todas")
+# Un ladrido corto propio: la cabeza sube y baja con tus propios cuadros clave.
+animate("lobo/body/head", clip="bark", times=[0, 0.15, 0.3], rot=[(0,0,0), (-20,0,0), (0,0,0)], interp="ease")

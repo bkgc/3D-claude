@@ -180,3 +180,34 @@ fn palette_ops_explain_their_mistakes() {
         .expect_err("gradient out of range");
     assert!(e.contains("gradient"), "{e}");
 }
+
+#[test]
+fn the_animated_room_has_a_clip_per_piece_and_live_subdivision() {
+    let src = std::fs::read_to_string(kaykit().join("sala_animada.sculta"))
+        .expect("sala_animada.sculta")
+        .replace("size=256", "size=16");
+    let s = eval(&src);
+    let json = glb_json(&s.export_scene_glb_bytes(true).expect("glb"));
+    let mut clips: Vec<&str> = json["animations"]
+        .as_array()
+        .expect("animations")
+        .iter()
+        .filter_map(|a| a["name"].as_str())
+        .collect();
+    clips.sort_unstable();
+    assert_eq!(
+        clips,
+        ["bailar", "brillar", "brisa", "flotar", "mecer", "rebotar", "saltar", "tambalear"]
+    );
+    // Subdivision keeps the palette UVs and reaches Blender as a live modifier.
+    for (part, levels) in [("cactus", 1), ("almohada", 2)] {
+        let m = s.get_part(part).expect(part);
+        assert!(m.faces.iter().all(|f| f.uvs.len() == f.verts.len()), "{part} keeps its UVs");
+        let st = m.live_stack().expect("live stack");
+        assert!(
+            matches!(st.mods.last(), Some(sculta_core::modifiers::LiveMod::Subsurf { levels: l, .. }) if *l == levels),
+            "{part}: {:?}",
+            st.mods.len()
+        );
+    }
+}

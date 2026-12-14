@@ -77,11 +77,43 @@ Presets: `spin`, `bob`, `swing` y `pulse`, o keyframes propios con `times=[...]`
 Guía: [docs/how-to/animation.md](docs/how-to/animation.md).
 Ejemplos: [examples/animated/](examples/animated/) (molino, cofre, auto de juguete, santuario).
 
+### Personajes animados para videojuegos
+
+`character(...)` crea un personaje con esqueleto: un humanoide de 11 huesos o un cuadrúpedo de 7,
+con arma, escudo, pelo o casco y colores. `animate(..., presets="all")` le pone las animaciones de
+juego, cada una en su propio clip: quieto (`idle`), caminar (`walk`), correr (`run`), saltar
+(`jump`), atacar (`attack`), recibir golpe (`hit`), morir (`die`) y saludar (`wave`).
+
+```text
+character("caballero", weapon="espada", shield=true, hair="casco", shirt=(0.55, 0.58, 0.62))
+animate("caballero", presets="all")
+character("lobo", kind="cuadrupedo", at=(2, 0, 0), fur=(0.45, 0.45, 0.5))
+animate("lobo", presets=["caminar", "correr", "atacar", "morir"])
+```
+
+```bash
+sculta eval --scene caballero.sculta -o caballero.glb   # Unity y Godot
+sculta eval --scene caballero.sculta -o caballero.blend # Blender, una acción por animación
+```
+
+![Personajes de ejemplo](docs/images/characters/personajes.png)
+
+![Caballero: caminar, correr, atacar, saltar, saludar y morir](docs/images/characters/caballero.gif)
+![Lobo: caminar, correr, saltar, atacar y morir](docs/images/characters/lobo.gif)
+
+Las animaciones son en el lugar (el personaje no avanza): el juego mueve al personaje y elige el
+clip. Todas las animaciones tocan los mismos huesos, así que al pasar de `die` a `idle` el
+personaje vuelve a pararse.
+
+Guía: [docs/how-to/personajes.md](docs/how-to/personajes.md).
+Ejemplos: [examples/characters/](examples/characters/) (caballero, mago, aldeano y lobo).
+
 ### Modificadores y booleanos al estilo de Blender
 
 `deform(...)` dobla, tuerce, afila, estira, aplica cast, suaviza y desplaza con la altura de un
-shader. `boolean(...)` une, resta o intersecta. Al exportar a `.blend`, las piezas llegan con los
-modificadores vivos, para seguir ajustándolos en Blender.
+shader. `subsurf(...)` subdivide como el Subdivision Surface de Blender. `boolean(...)` une, resta
+o intersecta. Al exportar a `.blend`, las piezas llegan con los modificadores vivos, para seguir
+ajustándolos en Blender.
 
 ```text
 jarron = cyl(0.5, 1.6, segs=6)
@@ -103,6 +135,26 @@ Boolean (los cortadores quedan en la colección `Sculta cutters`) y `roca` con u
 
 ![Modelos con modificadores](docs/images/modifiers/montage.png)
 
+#### Subdivision Surface
+
+`subsurf(niveles)` redondea con Catmull-Clark. `crease=` deja marcados los bordes con ese ángulo
+o más, como Crease 1 en Blender, y `render_levels=` fija los niveles al renderizar. Las UV se
+conservan, así que también sirve con texturas de paleta.
+
+```text
+cubo_suave = box(1, 1, 1, z0=0) | subsurf(2) | smooth(60)
+lata       = cyl(0.5, 1, segs=8, z0=0) | subsurf(2, crease=60) | smooth(60)
+taza       = cyl(0.45, 0.8, segs=12, z0=0) | shell(0.06) | subsurf(2, crease=60, render_levels=3)
+almohada   = box(1.1, 0.8, 0.35, z0=0) | deform("cast", "sphere", 0.3) | subsurf(2)
+```
+
+En Blender cada pieza llega con su modificador Subdivision y los bordes marcados; la malla que
+Blender evalúa coincide vértice a vértice con la de Sculta.
+
+![Cubo, cubo subdividido, lata con bordes marcados, taza y almohada](docs/images/modifiers/subdivision.png)
+
+Ejemplo: [examples/modifiers/subdivision.sculta](examples/modifiers/subdivision.sculta).
+
 Guía: [docs/how-to/modifiers.md](docs/how-to/modifiers.md).
 Ejemplos: [examples/modifiers/](examples/modifiers/).
 
@@ -117,6 +169,7 @@ paleta, para que combinen con los originales.
 cd examples/kaykit
 sculta eval --no-strict --scene variantes.sculta -o variantes.glb        # o .blend para seguir en Blender
 sculta eval --no-strict --scene nuevos_modelos.sculta -o nuevos_modelos.glb
+sculta eval --no-strict --scene sala_animada.sculta -o sala_animada.glb  # con animaciones
 ```
 
 Los modelos de juego vienen abiertos (no son sólidos cerrados), por eso se usa `--no-strict`.
@@ -159,8 +212,82 @@ Los nombres que empiezan con `_` son piezas auxiliares y no se exportan solas. A
 
 ![Modelos nuevos junto a una silla original de KayKit](docs/images/fbx/nuevos_modelos.png)
 
+#### Variantes animadas
+
+Muebles del pack con colores nuevos, materiales procedurales, subdivisión y una animación propia
+cada uno, todo en [examples/kaykit/sala_animada.sculta](examples/kaykit/sala_animada.sculta).
+Cada clip llega al `.glb` como animación y al `.blend` como acción.
+
+![Sala animada con muebles de KayKit](docs/images/fbx/sala_animada.gif)
+
+| | Mueble | Cambio | Animación (clip) |
+|---|---|---|---|
+| <img src="docs/images/fbx/animadas/mecedora.png" width="120"> | Mecedora (`chair_C`) | Cojín morado con `recolor` | Se mece apoyada en el suelo (`mecer`) |
+| <img src="docs/images/fbx/animadas/lampara.png" width="120"> | Lámpara de mesa | Base dorada y pantalla amarilla | Late como si se encendiera (`brillar`) |
+| <img src="docs/images/fbx/animadas/cactus.png" width="120"> | Cactus | Maceta azul y `subsurf(1, crease=40)` | Baila de lado a lado (`bailar`) |
+| <img src="docs/images/fbx/animadas/libro.png" width="120"> | Libro | Tapas rojas, sobre una mesa de mármol | Flota y gira, como un objeto mágico (`flotar`) |
+| <img src="docs/images/fbx/animadas/cofre.png" width="120"> | Cofre mímico | Madera procedural con `shader("wood")` | Salta y se aplasta al caer (`saltar`) |
+| <img src="docs/images/fbx/animadas/almohada.png" width="120"> | Almohada | Terciopelo con `shader("velvet")` y `subsurf(2)` | Rebota (`rebotar`) |
+| <img src="docs/images/fbx/animadas/cuadro.png" width="120"> | Cuadro | Marco de oro con `shader("gold")` | Se tambalea (`tambalear`) |
+| <img src="docs/images/fbx/animadas/lampara_pie.png" width="120"> | Lámpara de pie | Pantalla verde | Se balancea con la brisa (`brisa`) |
+
+```text
+cofre = load("cabinet_small.fbx") | shader("wood", size=256) | pivot("base")
+animate("cofre", clip="saltar", times=[0, 0.2, 0.5, 0.8, 1], interp="ease",
+        move=[(0, 0, 0), (0, 0, 0), (0, 0, 0.45), (0, 0, 0), (0, 0, 0)],
+        scale=[(1, 1, 1), (1.12, 1.12, 0.82), (0.94, 0.94, 1.1), (1.1, 1.1, 0.86), (1, 1, 1)])
+```
+
 Guía: [docs/how-to/fbx-y-paletas.md](docs/how-to/fbx-y-paletas.md).
 Ejemplos: [examples/kaykit/](examples/kaykit/) (modelos de KayKit Furniture Bits, CC0, Kay Lousberg).
+
+### Personajes con esqueleto (KayKit Character Animations)
+
+3D-claude carga personajes con esqueleto y piel, como el maniquí de **KayKit Character
+Animations 1.1**, les suma las animaciones del pack, crea animaciones nuevas y arma personajes
+propios sobre el mismo esqueleto. Al `.glb` llegan con piel y un clip por animación; al `.blend`,
+como armadura con una acción por clip.
+
+```text
+rig("maniqui", "assets/Mannequin_Medium.glb")
+rig_clips("maniqui", "assets/Rig_Medium_General.glb")        # quieto, golpe, morir, lanzar...
+rig_clips("maniqui", "assets/Rig_Medium_MovementBasic.glb")  # caminar, correr, saltar
+rig_clip("maniqui", presets="all")                           # bailar, aplaudir, reverencia...
+rig_clip("maniqui", "caminar_aplaudiendo", from="Walking_A", upper="clap")
+rig_paint("maniqui", color=(0.8, 0.18, 0.15))                # otro color
+rig_shape("maniqui", "head", 1.5)                            # cabeza más grande
+```
+
+![Variantes del maniquí: bailar, victoria, negar, aplaudir, caminar y reverencia](docs/images/kaykit_personajes/maniquies.gif)
+
+| Instrucción | Para qué |
+|---|---|
+| `rig("nombre", "archivo.glb")` | Carga un personaje con esqueleto (sin archivo, el esqueleto Rig_Medium vacío) |
+| `rig_clips("nombre", "clips.glb", only=[...])` | Suma animaciones de otro archivo con el mismo esqueleto |
+| `rig_clip("nombre", presets="all")` | Siete clips nuevos: bailar, aplaudir, reverencia, asentir, negar, victoria y señalar |
+| `rig_clip("nombre", "nuevo", from="Running_A", speed=1.5)` | Un clip a partir de otro: más rápido, en espejo (`mirror=true`), al revés (`reverse=true`) o con los brazos de otro clip (`upper="clap"`) |
+| `rig_clip("nombre", "nuevo", bone="head", times=[...], rot=[...])` | Un clip hecho a mano, hueso por hueso |
+| `rig_paint`, `rig_shape` | Otros colores y materiales, partes del cuerpo más grandes o más chicas |
+| `rig_character("nombre", hair=, weapon=, shield=, colores...)` | Un personaje nuevo hecho con primitivas sobre el mismo esqueleto |
+| `rig_attach("nombre", ["pieza"], bone="hand.r")` | Pega una pieza propia a un hueso (sombrero, arma, mochila) |
+
+Los personajes nuevos usan los clips del pack sin cambios:
+
+```text
+rig_character("caballero", hair="casco", weapon="espada", shield=true, shirt=(0.55, 0.58, 0.62))
+rig_character("mago", at=(2, 0, 0), style="redondo", hair="mago", weapon="baston")
+rig_clips("caballero", "assets/Rig_Medium_MovementBasic.glb")
+rig_clip("caballero", presets=["victory"])
+rig_clip("caballero", "caminar_saludando", from="Walking_A", upper="victory")
+rig_clip("mago", "conjurar", bone="upperarm.r", times=[0, 0.4, 0.8, 1.2],
+         rot=[(0, 0, 0), (-130, 0, 0), (-130, 0, 0), (0, 0, 0)])
+```
+
+![Caballero, mago, pícaro y aldeana con clips del pack y clips nuevos](docs/images/kaykit_personajes/personajes_nuevos.gif)
+
+Guía: [docs/how-to/personajes-con-esqueleto.md](docs/how-to/personajes-con-esqueleto.md).
+Ejemplos: [examples/kaykit_personajes/](examples/kaykit_personajes/) (KayKit Character
+Animations 1.1, CC0, Kay Lousberg).
 
 ### Desde Claude
 

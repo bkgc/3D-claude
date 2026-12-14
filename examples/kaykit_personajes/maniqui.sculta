@@ -1,0 +1,43 @@
+# Maniquí de KayKit Character Animations 1.1 con su esqueleto (Rig_Medium, 23 huesos).
+# Carga el personaje, le suma los clips del pack, crea clips nuevos y hace tres variantes.
+# Corre desde esta carpeta: sculta eval --no-strict --scene maniqui.sculta -o maniqui.glb
+
+# 1. El maniquí tal como viene, con los clips del pack.
+rig("maniqui", "assets/Mannequin_Medium.glb", at=(-3, 0, 0))
+rig_clips("maniqui", "assets/Rig_Medium_General.glb")
+rig_clips("maniqui", "assets/Rig_Medium_MovementBasic.glb")
+
+# 2. Clips nuevos: siete preparados (bailar, aplaudir, reverencia, asentir, negar, victoria, señalar)...
+rig_clip("maniqui", presets="all")
+# ...uno hecho a mano, hueso por hueso (grados XYZ en el espacio del personaje)...
+rig_clip("maniqui", "mirar_alrededor", bone="head", times=[0, 0.7, 1.4, 2.1, 2.8],
+         rot=[(0, 0, 0), (0, 0, 45), (0, 0, 0), (0, 0, -45), (0, 0, 0)], base="Idle_A")
+rig_clip("maniqui", "mirar_alrededor", bone="chest", times=[0, 0.7, 1.4, 2.1, 2.8],
+         rot=[(0, 0, 0), (0, 0, 15), (0, 0, 0), (0, 0, -15), (0, 0, 0)])
+# ...y otros sacados de los del pack: más rápido, en espejo, al revés y mezclados.
+rig_clip("maniqui", "correr_rapido", from="Running_A", speed=1.5)
+rig_clip("maniqui", "senalar_izquierda", from="point", mirror=true)
+rig_clip("maniqui", "soltar", from="PickUp", reverse=true)
+rig_clip("maniqui", "caminar_aplaudiendo", from="Walking_A", upper="clap")
+
+# 3. Variantes: otro color, otras proporciones y otro material.
+rig("maniqui_rojo", "assets/Mannequin_Medium.glb", at=(-1, 0, 0))
+rig_clips("maniqui_rojo", "assets/Rig_Medium_General.glb", only=["Idle_A", "Idle_B"])
+rig_clip("maniqui_rojo", presets=["dance", "victory"])
+rig_paint("maniqui_rojo", color=(0.8, 0.18, 0.15))
+
+rig("maniqui_cabezon", "assets/Mannequin_Medium.glb", at=(1, 0, 0))
+rig_clips("maniqui_cabezon", "assets/Rig_Medium_General.glb", only=["Idle_A"])
+rig_clips("maniqui_cabezon", "assets/Rig_Medium_MovementBasic.glb", only=["Walking_A"])
+rig_clip("maniqui_cabezon", presets=["nod", "shake_head"])
+rig_shape("maniqui_cabezon", "head", 1.5)
+rig_shape("maniqui_cabezon", "hand.l", 1.4)
+rig_shape("maniqui_cabezon", "hand.r", 1.4)
+rig_paint("maniqui_cabezon", color=(0.3, 0.55, 0.9))
+
+rig("maniqui_dorado", "assets/Mannequin_Medium.glb", at=(3, 0, 0), size=1.15)
+rig_clips("maniqui_dorado", "assets/Rig_Medium_General.glb", only=["Idle_A"])
+rig_clip("maniqui_dorado", presets=["bow", "clap"])
+rig_paint("maniqui_dorado", color=(0.95, 0.72, 0.25), texture=false, metallic=1, roughness=0.3)
+
+rig_info("maniqui")

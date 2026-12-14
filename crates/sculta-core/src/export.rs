@@ -2950,6 +2950,22 @@ pub fn export_mesh_bytes_with_unit(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+/// Gives each imported armature its idle clip (or its first) as the active action.
+const ARMATURE_IDLE_PY: &str = "import bpy
+for o in bpy.data.objects:
+    ad = o.animation_data
+    if o.type != 'ARMATURE' or not ad or not ad.nla_tracks:
+        continue
+    strips = sorted((s for t in ad.nla_tracks for s in t.strips), key=lambda s: s.action.name)
+    pick = next((s for s in strips if 'idle' in s.action.name.lower()), strips[0] if strips else None)
+    if pick:
+        ad.action = pick.action
+        try:
+            ad.action_slot = pick.action_slot
+        except Exception:
+            pass
+";
+
 /// Longest animation in a Sculta `.glb`, from `asset.extras.sculta_animation_seconds`.
 fn glb_animation_seconds(glb: &[u8]) -> Option<f64> {
     if glb.len() < 20 || &glb[0..4] != b"glTF" {
@@ -3064,9 +3080,11 @@ pub fn write_blend_from_glb_bytes_live(
             )
         })
         .unwrap_or_default();
+    // Each skinned character opens on its idle clip; the others wait as muted NLA tracks.
+    let rigs = if anim.is_empty() { String::new() } else { format!("exec({ARMATURE_IDLE_PY:?}); ") };
     let py = format!(
         "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); \
-         bpy.ops.import_scene.gltf(filepath={:?}); {rebuild}{live_py}{anim}\
+         bpy.ops.import_scene.gltf(filepath={:?}); {rebuild}{live_py}{anim}{rigs}\
          bpy.ops.wm.save_as_mainfile(filepath={:?})",
         tmp_glb.to_string_lossy(),
         abs_out.to_string_lossy()

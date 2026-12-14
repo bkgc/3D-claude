@@ -157,6 +157,7 @@ struct SceneSnapshot {
     unit: Unit,
     export_settings: ExportSettings,
     animations: Vec<crate::animation::AnimTrack>,
+    rigs: BTreeMap<String, Arc<crate::rig::Rig>>,
     /// Monotonic checkpoint save order (0 for undo/tx snapshots; >0 for saved checkpoints).
     saved_seq: u64,
 }
@@ -204,6 +205,8 @@ pub struct Scene {
     part_order: Vec<String>,
     /// Keyframe tracks written as glTF animations by scene exports.
     animations: Vec<crate::animation::AnimTrack>,
+    /// Skinned characters (skeleton, weighted meshes, clips), written as armatures by scene exports.
+    rigs: BTreeMap<String, Arc<crate::rig::Rig>>,
     history: Box<SceneHistory>,
     op_counter: u32,
     revision: u64,
@@ -256,6 +259,7 @@ impl Scene {
             consumed_operands: BTreeSet::new(),
             part_order: Vec::new(),
             animations: Vec::new(),
+            rigs: BTreeMap::new(),
             history: Box::new(SceneHistory::default()),
             op_counter: 0,
             revision: 0,
@@ -813,9 +817,34 @@ impl Scene {
         crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
     }
 
+    /// Every named part plus the meshes of each rig at rest, for scene previews.
+    fn preview_scene_mesh(&self) -> Result<PolyMesh, SceneError> {
+        if self.rigs.is_empty() {
+            return self.merged_scene_mesh();
+        }
+        self.require_unperturbed_session()?;
+        let mut out = match self.merged_scene_mesh() {
+            Ok(m) => Some(m),
+            Err(SceneError::EmptyScene) => None,
+            Err(e) => return Err(e),
+        };
+        let mpu = self.unit.meters_per_unit();
+        for rig in self.rigs.values() {
+            let m = rig.preview_mesh(mpu);
+            if m.faces.is_empty() {
+                continue;
+            }
+            match &mut out {
+                None => out = Some(m),
+                Some(acc) => acc.append_mesh(&m),
+            }
+        }
+        out.ok_or(SceneError::EmptyScene)
+    }
+
     /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene combined.
     pub fn render_preview_scene(&self, path: &Path, size: usize) -> Result<(), SceneError> {
-        let mesh = self.merged_scene_mesh()?;
+        let mesh = self.preview_scene_mesh()?;
         crate::render::render_quad_png(&mesh, path, size).map_err(SceneError::OpFailed)
     }
 
@@ -826,7 +855,7 @@ impl Scene {
         size: usize,
         view: &str,
     ) -> Result<(), SceneError> {
-        let mesh = self.merged_scene_mesh()?;
+        let mesh = self.preview_scene_mesh()?;
         crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
     }
 
@@ -843,7 +872,7 @@ impl Scene {
 
     /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene directly to in-memory bytes.
     pub fn render_preview_scene_bytes(&self, size: usize) -> Result<Vec<u8>, SceneError> {
-        let mesh = self.merged_scene_mesh()?;
+        let mesh = self.preview_scene_mesh()?;
         crate::render::render_quad_png_bytes(&mesh, size).map_err(SceneError::OpFailed)
     }
 
@@ -853,7 +882,7 @@ impl Scene {
         size: usize,
         view: &str,
     ) -> Result<Vec<u8>, SceneError> {
-        let mesh = self.merged_scene_mesh()?;
+        let mesh = self.preview_scene_mesh()?;
         crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
     }
 
@@ -961,6 +990,7 @@ impl Scene {
         let mpu = self.unit.meters_per_unit();
         self.parts
             .iter()
+            .filter(|(name, _)| !self.is_rig_attached(name))
             .filter_map(|(name, entry)| {
                 let stack = entry.mesh.live_stack()?;
                 let (_, pivot) = crate::export_opts::prepare_part(&entry.mesh, &self.export_settings);
@@ -1026,8 +1056,21 @@ impl Scene {
         {
             opts.deduplicate = false;
         }
-        let glb = crate::export::write_grouped_scene_glb(&nodes, self.unit, opts, &self.group_transforms())
-            .map_err(SceneError::OpFailed)?;
+        let glb = if nodes.is_empty() && !self.rigs.is_empty() {
+            // Only rigs: start from an empty glTF and let `add_glb_rigs` add the characters.
+            crate::animation::join_glb(crate::animation::GlbParts {
+                json: serde_json::json!({
+                    "asset": {"version": "2.0", "generator": "sculta"},
+                    "scene": 0,
+                    "scenes": [{"nodes": []}],
+                }),
+                bin: Vec::new(),
+            })
+            .map_err(SceneError::OpFailed)?
+        } else {
+            crate::export::write_grouped_scene_glb(&nodes, self.unit, opts, &self.group_transforms())
+                .map_err(SceneError::OpFailed)?
+        };
         let extras: Vec<(&str, serde_json::Value)> = self
             .parts
             .iter()
@@ -1054,6 +1097,10 @@ impl Scene {
         crate::export_opts::add_glb_provenance_with_decals(&glb, self.unit, &extras, &asset_decals)
             .and_then(|bytes| {
                 crate::animation::add_glb_animations(&bytes, &self.animations, opts.yup, mpu)
+            })
+            .and_then(|bytes| {
+                let rigs: Vec<&crate::rig::Rig> = self.rigs.values().map(|r| r.as_ref()).collect();
+                crate::rig::add_glb_rigs(&bytes, &rigs, mpu, opts.yup)
             })
             .and_then(|bytes| self.mark_approximate_glb(bytes))
             .map_err(SceneError::OpFailed)
@@ -1273,6 +1320,7 @@ impl Scene {
             unit: self.unit,
             export_settings: self.export_settings,
             animations: self.animations.clone(),
+            rigs: self.rigs.clone(),
             saved_seq: 0,
         }
     }
@@ -1291,6 +1339,7 @@ impl Scene {
         self.unit = snap.unit;
         self.export_settings = snap.export_settings;
         self.animations = snap.animations;
+        self.rigs = snap.rigs;
     }
 
     /// Execute `f` inside an isolated transaction: commits on `Ok`, rolls back completely on `Err`.
@@ -1708,6 +1757,11 @@ impl Scene {
                 self.part_order.retain(|part| part != name);
             }
             self.animations.retain(|t| t.target != name);
+            for rig in self.rigs.values_mut() {
+                if rig.attachments.iter().any(|a| a.part == name) {
+                    Arc::make_mut(rig).attachments.retain(|a| a.part != name);
+                }
+            }
             self.revision += 1;
             Ok(())
         } else {
@@ -1857,6 +1911,11 @@ impl Scene {
             || self.instances.values().flatten().any(|i| i.group.as_deref().is_some_and(in_group))
     }
 
+    /// The pivot set on a group with `group(..., pivot=)`, if any.
+    pub fn group_pivot(&self, group: &str) -> Option<Pivot> {
+        self.group_pivots.get(&Self::group_path(group)).copied()
+    }
+
     /// Group paths that hold at least one part or instance, for messages.
     pub fn group_paths(&self) -> Vec<String> {
         let mut out: BTreeSet<String> = BTreeSet::new();
@@ -1909,6 +1968,52 @@ impl Scene {
             return false;
         }
         !self.group_pivots.contains_key(&path) && !self.group_frames.contains_key(&path)
+    }
+
+    /// Skinned characters by name.
+    pub fn rigs(&self) -> &BTreeMap<String, Arc<crate::rig::Rig>> {
+        &self.rigs
+    }
+
+    pub fn rig(&self, name: &str) -> Option<&crate::rig::Rig> {
+        self.rigs.get(name).map(|r| r.as_ref())
+    }
+
+    /// Add or replace a skinned character. Its name may not be a part's or a group's.
+    pub fn set_rig(&mut self, rig: crate::rig::Rig) -> Result<(), SceneError> {
+        if !crate::rig::valid_name(&rig.name) {
+            return Err(SceneError::OpFailed(format!("'{}' is not a valid character name", rig.name)));
+        }
+        if self.parts.contains_key(&rig.name) || self.instances.contains_key(&rig.name) || self.group_paths().contains(&rig.name) {
+            return Err(SceneError::OpFailed(format!(
+                "'{}' already names a part or group; give the character another name",
+                rig.name
+            )));
+        }
+        for a in &rig.attachments {
+            if !self.parts.contains_key(&a.part) {
+                return Err(SceneError::UnknownPart(a.part.clone(), self.part_list_str()));
+            }
+            if let Some((other, _)) = self.rigs.iter().find(|(n, r)| **n != rig.name && r.attachments.iter().any(|b| b.part == a.part)) {
+                return Err(SceneError::OpFailed(format!("part '{}' already rides on character '{other}'", a.part)));
+            }
+        }
+        self.rigs.insert(rig.name.clone(), Arc::new(rig));
+        self.revision += 1;
+        Ok(())
+    }
+
+    pub fn remove_rig(&mut self, name: &str) -> bool {
+        let gone = self.rigs.remove(name).is_some();
+        if gone {
+            self.revision += 1;
+        }
+        gone
+    }
+
+    /// True when a part is skinned to a character's bone at export.
+    pub fn is_rig_attached(&self, part: &str) -> bool {
+        self.rigs.values().any(|r| r.attachments.iter().any(|a| a.part == part))
     }
 
     /// Keyframe tracks in the order they were added.

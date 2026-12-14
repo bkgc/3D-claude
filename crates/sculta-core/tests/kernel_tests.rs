@@ -1865,3 +1865,39 @@ fn test_issue_78_high_res_twisted_loft_shell_and_cut() {
         );
     }
 }
+
+#[test]
+fn subsurf_carries_uvs_linearly_and_keeps_creases_at_every_level() {
+    use sculta_core::mesh::{Face, PolyMesh};
+    // One quad with texture coordinates: each level splits them linearly inside the face, as
+    // Blender's Subdivision Surface does with "UV Smooth: None".
+    let mut q = PolyMesh::new();
+    q.verts = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+    ];
+    let mut f = Face::new(vec![0usize, 1, 2, 3], Default::default(), 0);
+    f.uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    q.faces.push(f);
+    let one = sculta_core::ops::subsurf_with_creases(&q, 1, &[], 1);
+    assert_eq!(one.faces.len(), 4);
+    assert_eq!(
+        one.faces[0].uvs,
+        vec![[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]]
+    );
+    let two = sculta_core::ops::subsurf_with_creases(&q, 2, &[], 1);
+    assert_eq!(two.faces.len(), 16);
+    assert!(two.faces.iter().all(|f| f.uvs.len() == 4));
+    // Every edge of a box creased: the box stays a box at every level, corners and all.
+    let cube = sculta_core::primitives::make_box(2.0, 2.0, 2.0, 1);
+    let edges = sculta_core::ops::crease_edges_by_angle(&cube, 30.0);
+    assert_eq!(edges.len(), 12);
+    let sharp = sculta_core::ops::subsurf_with_creases(&cube, 3, &edges, 1);
+    let inv = MeshInvariants::compute(&sharp);
+    assert!(inv.watertight && (inv.volume - 8.0).abs() < 1e-9, "{inv:?}");
+    // With no creases the corners round off.
+    let soft = sculta_core::ops::subsurf_with_creases(&cube, 3, &[], 1);
+    assert!(MeshInvariants::compute(&soft).volume < 7.0);
+}
