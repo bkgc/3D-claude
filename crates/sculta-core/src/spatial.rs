@@ -165,24 +165,9 @@ pub(crate) fn closest_barycentric_on_tri(p: Vec3, t: &[Vec3; 3]) -> Option<(f64,
 pub(crate) type CornerColors = [[f32; 4]; 3];
 
 /// The color at barycentric weights `w` of a triangle with corner colors `c`.
-fn mix_corner_colors(w: [f64; 3], c: &CornerColors) -> [f32; 4] {
+pub(crate) fn mix_corner_colors(w: [f64; 3], c: &CornerColors) -> [f32; 4] {
     let mix = |k: usize| (w[0] * c[0][k] as f64 + w[1] * c[1][k] as f64 + w[2] * c[2][k] as f64) as f32;
     [mix(0), mix(1), mix(2), mix(3)]
-}
-
-/// The color at `p` of the triangle of `tris` nearest to it, interpolated from its corner colors.
-pub(crate) fn nearest_corner_color<'a>(
-    p: Vec3,
-    tris: impl IntoIterator<Item = (&'a [Vec3; 3], &'a CornerColors)>,
-) -> Option<[f32; 4]> {
-    let mut best: Option<(f64, [f32; 4])> = None;
-    for (t, c) in tris {
-        let Some((d, w)) = closest_barycentric_on_tri(p, t) else { continue };
-        if best.is_none_or(|(bd, _)| d < bd) {
-            best = Some((d, mix_corner_colors(w, c)));
-        }
-    }
-    best.map(|(_, c)| c)
 }
 
 /// The corner colors of a mesh, to read the color of its surface nearest to a point: how an

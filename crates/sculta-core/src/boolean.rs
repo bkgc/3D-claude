@@ -775,23 +775,25 @@ fn keep_decision(op: BoolOp, is_a: bool, loc: Loc) -> Option<bool> {
 }
 
 /// High bit of a triangle's `tag_idx` (and of the `op_id` stash during cleanup): the low bits then
-/// index a [`ColorSrc`] instead of the tag table. Only faces with a color per corner get one, so
-/// parts without colors intern, split and clean up exactly as before.
+/// index a [`ColorSrc`] instead of the tag table. Only faces with a color or a UV per corner get
+/// one, so parts without either intern, split and clean up exactly as before.
 const COLOR_SRC_BIT: u32 = 1 << 31;
 
-/// A source face with a color per corner, in working space. Every output face that comes from it
-/// takes the color at each of its corners from where that corner lies on it, after cleanup, so
-/// welds, T-junction splits and flips need not carry colors.
+/// A source face with a color or a UV per corner, in working space. Every output face that comes
+/// from it takes the color and the UV at each of its corners from where that corner lies on it,
+/// after cleanup, so welds, T-junction splits and flips need not carry them.
 struct ColorSrc {
     /// The face's entry in the tag table.
     tag_idx: u32,
-    /// The face's triangles and their corner colors.
-    tris: SmallVec<[([Vec3; 3], crate::spatial::CornerColors); 2]>,
+    has_colors: bool,
+    has_uvs: bool,
+    /// The face's triangles with their corner colors and corner UVs (as `[u, v, 0, 0]`).
+    tris: SmallVec<[([Vec3; 3], crate::spatial::CornerColors, crate::spatial::CornerColors); 2]>,
 }
 
 impl ColorSrc {
-    /// `tag_idx` for a face without per-corner colors; otherwise a new [`ColorSrc`] for face `fi`
-    /// and its index with [`COLOR_SRC_BIT`] set.
+    /// `tag_idx` for a face without per-corner colors or UVs; otherwise a new [`ColorSrc`] for
+    /// face `fi` and its index with [`COLOR_SRC_BIT`] set.
     fn intern(mesh: &PolyMesh, fi: usize, nf_frame: &NormFrame, tag_idx: u32, srcs: &mut Vec<ColorSrc>) -> u32 {
         if srcs.len() >= COLOR_SRC_BIT as usize {
             return tag_idx;
@@ -805,20 +807,34 @@ impl ColorSrc {
 
     fn from_face(mesh: &PolyMesh, fi: usize, nf_frame: &NormFrame, tag_idx: u32) -> Option<Self> {
         let f = &mesh.faces[fi];
-        if f.colors.is_empty() || f.colors.len() != f.verts.len() {
+        let has_colors = !f.colors.is_empty() && f.colors.len() == f.verts.len();
+        let has_uvs = !f.uvs.is_empty() && f.uvs.len() == f.verts.len();
+        if !has_colors && !has_uvs {
             return None;
         }
+        let color = |ci: usize| if has_colors { f.colors[ci] } else { [1.0; 4] };
+        let uv = |ci: usize| if has_uvs { [f.uvs[ci][0], f.uvs[ci][1], 0.0, 0.0] } else { [0.0; 4] };
         let tris = mesh
             .triangulate_face_corners(fi)
             .into_iter()
-            .map(|t| (t.map(|ci| nf_frame.to_norm(mesh.verts[f.verts[ci]])), t.map(|ci| f.colors[ci])))
+            .map(|t| (t.map(|ci| nf_frame.to_norm(mesh.verts[f.verts[ci]])), t.map(color), t.map(uv)))
             .collect();
-        Some(Self { tag_idx, tris })
+        Some(Self { tag_idx, has_colors, has_uvs, tris })
     }
 
-    /// The color at `p`: interpolated at the point of the face nearest to `p`.
-    fn color_at(&self, p: Vec3) -> [f32; 4] {
-        crate::spatial::nearest_corner_color(p, self.tris.iter().map(|(v, c)| (v, c))).unwrap_or([1.0; 4])
+    /// The color and the UV at `p`: interpolated at the point of the face nearest to `p`.
+    fn attrs_at(&self, p: Vec3) -> ([f32; 4], [f32; 2]) {
+        let mut best: Option<(f64, usize, [f64; 3])> = None;
+        for (i, (t, _, _)) in self.tris.iter().enumerate() {
+            let Some((d, w)) = crate::spatial::closest_barycentric_on_tri(p, t) else { continue };
+            if best.is_none_or(|(bd, _, _)| d < bd) {
+                best = Some((d, i, w));
+            }
+        }
+        let Some((_, i, w)) = best else { return ([1.0; 4], [0.0; 2]) };
+        let (_, c, uv) = &self.tris[i];
+        let uv = crate::spatial::mix_corner_colors(w, uv);
+        (crate::spatial::mix_corner_colors(w, c), [uv[0], uv[1]])
     }
 }
 
@@ -1717,7 +1733,6 @@ impl<'a> PreparedCsgA<'a> {
                     for f in &mut m.faces {
                         (f.mat_id, f.surface) = remap_face_refs(f, b_mat_remap, b_surf_offset);
                         f.op_id = op_id;
-                        f.uvs.clear();
                         if let Some(tag) = b_tag {
                             f.add_tag(tag);
                         }
@@ -1934,7 +1949,7 @@ struct PreparedSplice {
     patch_faces: Vec<Face>,
 }
 
-/// UVs a kept face gives up in the result (its colors stay on it), to restore on undo.
+/// UVs of a kept face, to restore on undo.
 type SavedFaceAttr = (usize, Vec<[f32; 2]>);
 
 struct SavedSplice {
@@ -2380,9 +2395,8 @@ impl LocalPatch {
         out.faces.reserve_exact(self.keep.len() + prep.patch_faces.len());
         for &fi in &self.keep {
             let mut f = a.faces[fi].clone();
-            // Same attributes a global boolean gives every surviving face of A: its colors, and no UVs.
+            // Same attributes a global boolean gives every surviving face of A: its colors and UVs.
             f.op_id = op_id;
-            f.uvs.clear();
             out.faces.push(f);
         }
         out.faces.extend(prep.patch_faces);
@@ -2418,7 +2432,7 @@ impl LocalPatch {
             if ki < kept_len && self.keep[ki] == fi {
                 kept_op_ids.push(f.op_id);
                 if !f.uvs.is_empty() {
-                    saved_attrs.push((ki, std::mem::take(&mut f.uvs)));
+                    saved_attrs.push((ki, f.uvs.clone()));
                 }
                 f.op_id = op_id;
                 kept_faces.push(f);
@@ -3003,7 +3017,13 @@ fn assemble_clean_mesh(
         let mut tid = f.op_id as usize;
         if f.op_id & COLOR_SRC_BIT != 0 {
             if let Some(src) = color_srcs.get((f.op_id & !COLOR_SRC_BIT) as usize) {
-                f.colors = f.verts.iter().map(|&vi| src.color_at(m.verts[vi])).collect();
+                let (colors, uvs): (Vec<_>, Vec<_>) = f.verts.iter().map(|&vi| src.attrs_at(m.verts[vi])).unzip();
+                if src.has_colors {
+                    f.colors = colors;
+                }
+                if src.has_uvs {
+                    f.uvs = uvs;
+                }
                 tid = src.tag_idx as usize;
             }
         }

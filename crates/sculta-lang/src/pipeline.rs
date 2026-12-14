@@ -341,6 +341,21 @@ impl Val {
             )),
         }
     }
+    /// A display sRGB colour: an `(r, g, b)` tuple in `0..=1` or a `"#rrggbb"` string.
+    fn as_color3(&self, ctx: &str) -> Result<[f32; 3], String> {
+        if let Val::Str(s) = self {
+            let hex = s.trim().trim_start_matches('#');
+            let ok = hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit());
+            if !ok {
+                return Err(format!("{ctx}: expected a colour like \"#3a7bd5\" or (r, g, b), got \"{s}\""));
+            }
+            let byte = |i: usize| f32::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0)) / 255.0;
+            return Ok([byte(0), byte(2), byte(4)]);
+        }
+        let c = self.as_rgba(ctx)?;
+        Ok([c[0], c[1], c[2]].map(|v| v.clamp(0.0, 1.0)))
+    }
+
     fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
         match self {
             // Three elements with no tuple among them can only be one point, so a wrong
@@ -683,6 +698,9 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "decal_anchor" | "anchor" => 6,
         "vcolor" | "bake_color" => 1,
         "shader" => 1,
+        "recolor" => 3,
+        "retexture" => 1,
+        "atlas" => 2,
         "solidify" | "deform" | "bisect" => 3,
         _ => return None,
     })
@@ -850,6 +868,9 @@ const PIPE_OP_NAMES: &[&str] = &[
     "vcolor",
     "bake_color",
     "shader",
+    "recolor",
+    "retexture",
+    "atlas",
     "remesh",
     "bisect",
     "pivot",
@@ -1038,6 +1059,9 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "tangents" => &["mode", "origin", "at", "axis"],
         "decal_anchor" | "anchor" => &["name", "size", "at", "origin", "normal", "up", "mode"],
         "shader" => &["src", "preset", "file", "size", "tile", "faces", "tag", "name", "seed", "bump"],
+        "recolor" => &["from", "to", "tol"],
+        "retexture" => &["file", "src", "image"],
+        "atlas" => &["file", "src", "image", "color", "gradient"],
         "vcolor" | "bake_color" => &[
             "color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces",
             "multiply",
@@ -2929,7 +2953,8 @@ impl<'a> Parser<'a> {
             | "pattern_linear" | "pattern_radial" | "array" | "radial" | "mat" | "material"
             | "color" | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
             | "unwrap" | "uv" | "tangents" | "decal_anchor" | "anchor" | "vcolor"
-            | "bake_color" | "shader" | "remesh" | "bisect" | "pivot" => {
+            | "bake_color" | "shader" | "recolor" | "retexture" | "atlas" | "remesh" | "bisect"
+            | "pivot" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
                 }
@@ -4744,6 +4769,67 @@ impl<'a> Parser<'a> {
                 let anchor = parse_decal_anchor_val(&pos, &kw, Some(&mesh), &ctx)?;
                 mesh.add_decal_anchor(anchor);
                 Ok(mesh)
+            }
+            "recolor" => {
+                let from = kw
+                    .get("from")
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing from colour, e.g. recolor(\"#4a90d9\", \"#c0392b\")"))?
+                    .as_color3(&ctx)?;
+                let to = kw
+                    .get("to")
+                    .or_else(|| pos.get(1))
+                    .ok_or(format!("{ctx}: missing to colour"))?
+                    .as_color3(&ctx)?;
+                let tol = kw.get("tol").or_else(|| pos.get(2)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(30.0);
+                let mut out = mesh;
+                sculta_core::atlas::recolor(&mut out, from, to, tol as f32).map_err(|e| format!("{ctx}: {e}"))?;
+                Ok(out)
+            }
+            "retexture" => {
+                let file = kw
+                    .get("file")
+                    .or_else(|| kw.get("src"))
+                    .or_else(|| kw.get("image"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing image file (.png or .jpg)"))?
+                    .as_str(&ctx)?;
+                let bytes = self.scene.read_binary_asset(file).map_err(|e| format!("{ctx}: {e}"))?;
+                let name = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("texture");
+                let mut out = mesh;
+                sculta_core::atlas::retexture(&mut out, &bytes, name).map_err(|e| format!("{ctx}: {e}"))?;
+                Ok(out)
+            }
+            "atlas" => {
+                let file = kw
+                    .get("file")
+                    .or_else(|| kw.get("src"))
+                    .or_else(|| kw.get("image"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing atlas image (.png)"))?
+                    .as_str(&ctx)?;
+                let color = kw
+                    .get("color")
+                    .or_else(|| pos.get(1))
+                    .ok_or(format!("{ctx}: missing color: the palette colour to paint with, e.g. \"#4a90d9\""))?
+                    .as_color3(&ctx)?;
+                let band = match kw.get("gradient") {
+                    Some(Val::Bool(false)) => 0.0,
+                    Some(Val::Bool(true)) | None => 0.5,
+                    Some(v) => {
+                        let b = v.as_num(&ctx)?;
+                        if !(0.0..=1.0).contains(&b) {
+                            return Err(format!("{ctx}: gradient must be true, false or a fraction 0..=1 of the swatch, got {b}"));
+                        }
+                        b
+                    }
+                };
+                let bytes = self.scene.read_binary_asset(file).map_err(|e| format!("{ctx}: {e}"))?;
+                let name = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("atlas");
+                let mut out = mesh;
+                sculta_core::atlas::paint_from_atlas(&mut out, &bytes, name, color, band as f32)
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                Ok(out)
             }
             "shader" => {
                 let src = kw

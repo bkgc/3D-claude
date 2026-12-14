@@ -1,6 +1,6 @@
-> **3D-claude** — este repositorio es un fork de [Sculta](https://github.com/wrong-nebula/sculta) (copyright de sus autores, licencia GPL-3.0-or-later) que conserva todo su historial. Encima de Sculta, 3D-claude añade shaders procedurales para generar texturas al estilo de los nodos de Blender, animación por keyframes y modificadores de deformación y booleanos como los de Blender, todo exportable a `.blend` para seguir trabajándolo. Ejemplos abajo, en [3D-claude: ejemplos](#3d-claude-ejemplos). Todo el repositorio, incluido lo que se agregue, se distribuye bajo la misma licencia GPL-3.0-or-later (ver [LICENSE](LICENSE)).
+> **3D-claude** — este repositorio es un fork de [Sculta](https://github.com/wrong-nebula/sculta) (copyright de sus autores, licencia GPL-3.0-or-later) que conserva todo su historial. Encima de Sculta, 3D-claude añade shaders procedurales para generar texturas al estilo de los nodos de Blender, animación por keyframes, modificadores de deformación y booleanos como los de Blender, y lectura de modelos FBX con variantes de color y textura, todo exportable a `.blend` para seguir trabajándolo. Ejemplos abajo, en [3D-claude: ejemplos](#3d-claude-ejemplos). Todo el repositorio, incluido lo que se agregue, se distribuye bajo la misma licencia GPL-3.0-or-later (ver [LICENSE](LICENSE)).
 >
-> *This repository is a fork of [Sculta](https://github.com/wrong-nebula/sculta) by its original authors, kept with its full history and distributed under GPL-3.0-or-later. 3D-claude adds procedural shaders, keyframe animation and Blender-style modifiers on top, all exportable to `.blend`.*
+> *This repository is a fork of [Sculta](https://github.com/wrong-nebula/sculta) by its original authors, kept with its full history and distributed under GPL-3.0-or-later. 3D-claude adds procedural shaders, keyframe animation, Blender-style modifiers and FBX import with palette-texture variants on top, all exportable to `.blend`.*
 
 ## 3D-claude: ejemplos
 
@@ -105,6 +105,62 @@ Boolean (los cortadores quedan en la colección `Sculta cutters`) y `roca` con u
 
 Guía: [docs/how-to/modifiers.md](docs/how-to/modifiers.md).
 Ejemplos: [examples/modifiers/](examples/modifiers/).
+
+### Modelos FBX y texturas de paleta
+
+`load()` lee FBX binarios (Blender, Unity, Maya, packs de juegos) con sus materiales, UVs y
+texturas. Para packs que pintan todo con una sola textura de paleta, como KayKit, `recolor` cambia
+un color, `retexture` cambia la paleta completa y `atlas` pinta modelos nuevos con esa misma
+paleta, para que combinen con los originales.
+
+```bash
+cd examples/kaykit
+sculta eval --no-strict --scene variantes.sculta -o variantes.glb        # o .blend para seguir en Blender
+sculta eval --no-strict --scene nuevos_modelos.sculta -o nuevos_modelos.glb
+```
+
+Los modelos de juego vienen abiertos (no son sólidos cerrados), por eso se usa `--no-strict`.
+
+#### Variantes de un modelo FBX
+
+Todas salen de [examples/kaykit/variantes.sculta](examples/kaykit/variantes.sculta).
+
+| | Modelo | Cambio | Código |
+|---|---|---|---|
+| <img src="docs/images/fbx/galeria/silla.png" width="140"> | Silla original | Tal como viene del FBX, con su textura | `load("chair_A.fbx")` |
+| <img src="docs/images/fbx/galeria/silla_roja.png" width="140"> | Silla roja | El cojín azul pasa a rojo; la madera no cambia | `load("chair_A.fbx") \| recolor(from="#62a0d0", to="#c8443c")` |
+| <img src="docs/images/fbx/galeria/silla_verde.png" width="140"> | Silla verde | Dos cambios seguidos: cojín verde y madera clara | `load("chair_A.fbx") \| recolor(from="#62a0d0", to="#52aa48") \| recolor(from="#9b5a45", to="#daae7d")` |
+| <img src="docs/images/fbx/galeria/banca.png" width="140"> | Banca | La silla estirada a lo ancho, con cojín amarillo | `load("chair_A.fbx") \| scale(2.2, 1, 1) \| recolor(from="#62a0d0", to="#f9aa4e")` |
+| <img src="docs/images/fbx/galeria/sofa.png" width="140"> | Sofá lavanda | Cambia la paleta completa por otra con el mismo acomodo | `load("couch.fbx") \| retexture("paleta_lavanda.png") \| scale(0.7)` |
+| <img src="docs/images/fbx/galeria/mesa.png" width="140"> | Mesa de madera | Un material procedural de 3D-claude en lugar de la paleta | `load("table_medium.fbx") \| scale(0.5, 0.5, 0.7) \| shader("wood", size=256)` |
+
+#### Modelos nuevos con la misma estética
+
+Hechos con formas simples y bordes suaves, y pintados con `atlas` usando la paleta de KayKit.
+Código completo en [examples/kaykit/nuevos_modelos.sculta](examples/kaykit/nuevos_modelos.sculta).
+
+| | Modelo | Cómo está hecho |
+|---|---|---|
+| <img src="docs/images/fbx/galeria/taburete.png" width="140"> | Taburete | Asiento cilíndrico azul con bisel y cuatro patas de madera, unidos con `add` |
+| <img src="docs/images/fbx/galeria/mesa_redonda.png" width="140"> | Mesa redonda | Cubierta de madera clara sobre un pie central y una base redonda |
+| <img src="docs/images/fbx/galeria/librero.png" width="140"> | Librero | Lados y repisas de madera, con libros azules, amarillos y verdes de la paleta |
+| <img src="docs/images/fbx/galeria/cactus.png" width="140"> | Cactus | Maceta cónica naranja con un tallo y un brazo verdes |
+
+```text
+paleta   = "furniturebits_texture.png"
+_asiento = cyl(0.34, 0.12, segs=24, z0=0.66) | bevel(all, 0.035, segs=3) | atlas(paleta, color="#62a0d0")
+_patas   = union([box(0.09, 0.09, 0.7, z0=0) | bevel(vertical, 0.025, segs=2) | move(0.18 * x, 0.18 * y, 0)
+                  for (x, y) in [(1, 1), (-1, 1), (1, -1), (-1, -1)]]) | atlas(paleta, color="#9b5a45")
+taburete = _asiento | add(_patas)
+```
+
+Los nombres que empiezan con `_` son piezas auxiliares y no se exportan solas. Al unir piezas con
+`add`, cada una conserva su textura.
+
+![Modelos nuevos junto a una silla original de KayKit](docs/images/fbx/nuevos_modelos.png)
+
+Guía: [docs/how-to/fbx-y-paletas.md](docs/how-to/fbx-y-paletas.md).
+Ejemplos: [examples/kaykit/](examples/kaykit/) (modelos de KayKit Furniture Bits, CC0, Kay Lousberg).
 
 ### Desde Claude
 

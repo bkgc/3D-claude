@@ -11,6 +11,7 @@
 //! - A scene-level model length unit (default metre) that unit-aware exporters (3MF, STEP, GLB) honour
 
 pub mod analytic;
+pub mod atlas;
 pub mod animation;
 pub mod boolean;
 #[doc(hidden)]
@@ -20,15 +21,18 @@ pub mod curves;
 pub mod deform;
 pub mod export;
 pub mod export_opts;
+pub mod fbx;
 pub mod features;
 pub mod fs_roots;
 pub mod import;
+pub mod inflate;
 pub mod instancing;
 pub mod invariants;
 pub mod math;
 pub mod mesh;
 pub mod modifiers;
 pub mod ops;
+pub mod png;
 pub mod primitives;
 pub mod remesh;
 pub mod render;
