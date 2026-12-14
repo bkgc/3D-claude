@@ -2065,7 +2065,7 @@ pub fn add_glb_rigs(glb: &[u8], rigs: &[&Rig], mpu: f64, yup: bool) -> Result<Ve
                 p["attributes"]["WEIGHTS_0"] = json!(push_f32(json, bin, &w, "VEC4", 4, false, Some(34962)));
                 prims.push(p);
             }
-            let mut new_mesh = src_mesh.clone();
+            let mut new_mesh = src_mesh;
             new_mesh["primitives"] = json!(prims);
             let mesh = arr_push(json, "meshes", new_mesh);
             let node = &mut json["nodes"][ni];
