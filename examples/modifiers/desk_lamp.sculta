@@ -1,0 +1,8 @@
+# Lámpara de escritorio: brazo doblado, pantalla hecha con cast cilíndrico y una base perforada
+# con booleanos al estilo de Blender.
+# sculta eval --scene examples/modifiers/desk_lamp.sculta -o desk_lamp.blend
+base  = cyl(0.5, 0.1, segs=48) | boolean("difference", cyl(0.05, 0.4, z0=-0.2, segs=16), at=[(0.3, 0, 0), (-0.3, 0, 0), (0, 0.3, 0), (0, -0.3, 0)])
+      | shader("brushed_steel", size=256)
+arm   = box(0.08, 0.08, 1.4) | move(0, 0, 0.8) | deform("bend", axis="z", angle=-70) | shader("car_paint", size=128)
+shade = box(0.5, 0.5, 0.35) | subsurf(3, crease=true) | deform("cast", shape="cylinder", factor=1) | shell(0.02, open_top=true)
+      | rot(0, -60, 0) | move(-0.42, 0, 1.42) | mat("shade", color=(0.95, 0.85, 0.3))

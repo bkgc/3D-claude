@@ -343,6 +343,10 @@ pub struct MeshRenderMeta {
     pub tangent_mode: Option<TangentMode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decal_anchors: Vec<DecalAnchor>,
+    /// Blender-style live modifier stack behind this mesh (see [`crate::modifiers`]); only the
+    /// `.blend` export reads it, and it is never serialized.
+    #[serde(skip)]
+    pub live: Option<Box<crate::modifiers::LiveStack>>,
 }
 /// Tangent-frame generation policy for glTF 2.0 `TANGENT` (`VEC4`) export.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -797,7 +801,7 @@ impl PolyMesh {
             None => {
                 if let Some(ref mut meta) = self.render_meta {
                     meta.tangent_mode = None;
-                    if meta.decal_anchors.is_empty() {
+                    if meta.decal_anchors.is_empty() && meta.live.is_none() {
                         self.render_meta = None;
                     }
                 }
@@ -844,6 +848,30 @@ impl PolyMesh {
             self.aabb().center()
         };
         (c, Vec3::Z)
+    }
+
+    /// The live modifier stack behind this mesh, when it still describes this exact geometry.
+    #[must_use]
+    pub fn live_stack(&self) -> Option<&crate::modifiers::LiveStack> {
+        let s = self.render_meta.as_ref()?.live.as_deref()?;
+        (s.result_fp == self.geometry_fingerprint()).then_some(s)
+    }
+
+    /// Set or clear the live modifier stack.
+    pub fn set_live_stack(&mut self, stack: Option<crate::modifiers::LiveStack>) {
+        match stack {
+            Some(s) => {
+                self.render_meta.get_or_insert_with(|| Box::new(MeshRenderMeta::default())).live = Some(Box::new(s));
+            }
+            None => {
+                if let Some(ref mut meta) = self.render_meta {
+                    meta.live = None;
+                    if meta.tangent_mode.is_none() && meta.decal_anchors.is_empty() {
+                        self.render_meta = None;
+                    }
+                }
+            }
+        }
     }
 
     /// Attach or replace a named [`DecalAnchor`] on this mesh.

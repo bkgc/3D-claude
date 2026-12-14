@@ -30,7 +30,7 @@ list-comp      ::= expr [ \t\r\n]+ "for" [ \t\r\n]+ comp-targets [ \t\r\n]+ "in"
 comp-targets   ::= ident (ws "," ws ident)* | "(" ws-nl ident (ws-nl "," ws-nl ident)* (ws-nl ",")? ws-nl ")"
 range-args     ::= expr (ws-nl "," ws-nl expr (ws-nl "," ws-nl expr)?)?
 
-pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
+pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect" | "boolean"
              | "bevel" | "shell" | "extrude" | "inset" | "subsurf" | "subdiv"
              | "move" | "translate" | "rot" | "rotate" | "scale"
              | "align_z0" | "align" | "on" | "place_on" | "mirror"

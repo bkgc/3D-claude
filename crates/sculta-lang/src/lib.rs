@@ -177,7 +177,7 @@ box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r
 revolve([(r,z),...],segs=32) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=)
 Ops (| or op(m,...); add/cut take at=):
-add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
+add(b,at=) cut(b,at=) intersect(b) boolean("union"|"difference"|"intersect",b,at=) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|seam|between(a,b)|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
@@ -187,7 +187,8 @@ Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,t
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
     match name {
         "solidify" => Some("solidify(t, offset=-1.0, open_top=false)"),
-        "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts])"),
+        "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\"|\"stretch\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"cast\", shape=sphere|cylinder, factor=0.5, size=, axis=z, at=) | deform(\"smooth\", factor=0.5, repeat=1) | deform(\"displace\", \"rock\", strength=0.05m, mid=0.5, tile=1m, size=256, seed=) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts])"),
+        "boolean" => Some("boolean(\"union\"|\"difference\"|\"intersect\", other, at=[(x,y,z),...])"),
         "bezier" => Some("bezier([(x,y,z),...], segs=24)"),
         "nurbs" | "bspline" => Some("nurbs([(x,y,z),...], degree=3, segs=32, weights=)"),
         "sweep" => Some("sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)"),
@@ -217,7 +218,10 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `solidify(t, offset=-1.0, open_top=false)` — true vertex-normal offset shell (safe on concave/curved shapes)\n\
              - `deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0)` — auto-subdivides & deforms\n\
              - `deform(\"curve\", path=[(x,y,z),...], axis=x|y|z)` — parallel-transport curve warp (accepts `bezier()`/`nurbs()`)\n\
-             - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage"
+             - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage\n\
+             - Blender modifiers, same math as Blender: `deform(\"stretch\", axis=z, factor=0.5)` (Simple Deform Stretch), `deform(\"cast\", shape=\"sphere\"|\"cylinder\", factor=0.5, size=auto, axis=z, at=bbox center)`, `deform(\"smooth\", factor=0.5, repeat=1)`, `deform(\"displace\", \"rock\"|\"graph.json\"|\"{json}\", strength=0.05m, mid=0.5, tile=1m, size=256, seed=)` (moves vertices along normals by a shader's height; give it a dense mesh: subsurf/icosphere)\n\
+             - `boolean(\"union\"|\"difference\"|\"intersect\", other, at=)` — Blender Boolean names for add/cut/intersect; `other` may be a list\n\
+             - `--scene` `.blend` export keeps the last bend/twist/taper/stretch/cast/smooth/displace/boolean steps as live, editable Blender modifiers (origin empties, wireframe cutters in \"Sculta cutters\"); later moves, turns, uniform scales and material/shader/UV ops keep them, other ops apply them"
         ),
         "curves" => Ok(
             "Sculta-Pipe // Curves & Sketch Holes:\n\

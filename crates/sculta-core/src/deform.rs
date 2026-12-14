@@ -1004,13 +1004,27 @@ fn check_axis(axis: char) -> Result<(), String> {
     }
 }
 
-/// Non-linear Simple Deform modifiers (`bend`, `twist`, `taper`) matching Blender's SimpleDeform math.
+/// Non-linear Simple Deform modifiers (`bend`, `twist`, `taper`, `stretch`) matching Blender's
+/// SimpleDeform math.
 pub fn deform_simple(
     mesh: &PolyMesh,
     mode: &str,
     axis: char,
     angle_deg: f64,
     factor: f64,
+    subdivs: usize,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    let prepared = simple_deform_prepare(mesh, mode, axis, angle_deg, subdivs, op_id)?;
+    simple_deform_apply(prepared, mode, axis, angle_deg, factor)
+}
+
+/// The mesh [`deform_simple`] bends: subdivided across `axis` so the curve is smooth.
+pub fn simple_deform_prepare(
+    mesh: &PolyMesh,
+    mode: &str,
+    axis: char,
+    angle_deg: f64,
     subdivs: usize,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
@@ -1021,14 +1035,25 @@ pub fn deform_simple(
     let m_low = mode.to_lowercase();
     let auto_steps = if subdivs > 0 {
         subdivs.clamp(2, 24)
-    } else if m_low == "taper" {
+    } else if m_low == "taper" || m_low == "stretch" {
         8
     } else {
         ((angle_deg.abs() / 12.0).ceil() as usize).clamp(8, 24)
     };
+    Ok(subdivide_across_axis(mesh, axis, auto_steps, op_id))
+}
 
-    // Subdivide along longitudinal axis for smooth curvature
-    let mut out = subdivide_across_axis(mesh, axis, auto_steps, op_id);
+/// Deform an already subdivided mesh (see [`simple_deform_prepare`]).
+pub fn simple_deform_apply(
+    prepared: PolyMesh,
+    mode: &str,
+    axis: char,
+    angle_deg: f64,
+    factor: f64,
+) -> Result<PolyMesh, String> {
+    check_axis(axis)?;
+    let m_low = mode.to_lowercase();
+    let mut out = prepared;
     let bb = out.aabb();
     let c = bb.center();
     let sz = bb.size();
@@ -1074,6 +1099,25 @@ pub fn deform_simple(
                 };
             }
         }
+        "stretch" => {
+            // Blender's STRETCH about the centre: the axis grows by `factor` over the whole
+            // length and the cross-section shrinks in the middle (absolute units, as in Blender).
+            let f = factor / span_t;
+            for v in &mut out.verts {
+                let rel = *v - c;
+                let t = match axis {
+                    'x' | 'X' => rel.x,
+                    'y' | 'Y' => rel.y,
+                    _ => rel.z,
+                };
+                let sc = t * t * f - f + 1.0;
+                *v = match axis {
+                    'x' | 'X' => Vec3::new(c.x + t * (1.0 + f), c.y + rel.y * sc, c.z + rel.z * sc),
+                    'y' | 'Y' => Vec3::new(c.x + rel.x * sc, c.y + t * (1.0 + f), c.z + rel.z * sc),
+                    _ => Vec3::new(c.x + rel.x * sc, c.y + rel.y * sc, c.z + t * (1.0 + f)),
+                };
+            }
+        }
         "bend" => {
             let total_rad = angle_deg.to_radians();
             if total_rad.abs() > 1e-5 {
@@ -1107,7 +1151,11 @@ pub fn deform_simple(
                 }
             }
         }
-        other => return Err(format!("deform: unknown mode '{other}' (expected bend|twist|taper|curve|lattice)")),
+        other => {
+            return Err(format!(
+                "deform: unknown mode '{other}' (expected bend|twist|taper|stretch|cast|smooth|displace|curve|lattice)"
+            ))
+        }
     }
 
     out.ensure_outward_winding();

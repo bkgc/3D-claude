@@ -1,0 +1,6 @@
+# Jarrón torcido: un prisma hexagonal torcido, afilado y suavizado, con un aro de cobre.
+# Torcer y afilar usan los mismos subdivs para quedar como dos modificadores vivos en Blender.
+# sculta eval --scene examples/modifiers/twisted_vase.sculta -o twisted_vase.blend
+vase = cyl(0.5, 1.6, segs=6) | deform("twist", axis="z", angle=120, subdivs=12)
+     | deform("taper", axis="z", factor=-0.35, subdivs=12) | deform("smooth", 0.3, repeat=2) | shader("ceramic", size=256)
+ring = torus(0.36, 0.03, segs=48, rings=12) | move(0, 0, 0.55) | shader("copper", size=128)
