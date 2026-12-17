@@ -6,6 +6,8 @@
 
 Lo que 3D-claude agrega a Sculta, con ejemplos que puedes copiar y correr. Cada script se
 exporta a `.glb` (Unity, Godot, la web) o a `.blend` para seguir trabajándolo en Blender.
+La galería [examples/README.md](examples/README.md) reúne todas las escenas con su imagen y su
+comando.
 
 ### Compilar
 
@@ -320,7 +322,10 @@ En Unity, el script [examples/juegos/unity/Sculta3DClaudeSetup.cs](examples/jueg
 arma los `LODGroup` y las colisiones del `.glb` con un clic.
 
 Guía: [docs/how-to/juegos.md](docs/how-to/juegos.md).
-Ejemplo: [examples/juegos/](examples/juegos/).
+Ejemplos: [examples/juegos/](examples/juegos/) (claro del bosque para Unity, mazmorra, nivel de
+plataformas para Godot y props para Unreal).
+
+Todos los ejemplos, con imágenes y comandos: [examples/README.md](examples/README.md).
 
 ### Desde Claude
 

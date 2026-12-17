@@ -186,3 +186,30 @@ fn scatter_is_repeatable_and_respects_spacing() {
     let b = scene_json(&eval(src));
     assert_eq!(a["nodes"], b["nodes"]);
 }
+
+#[test]
+fn game_examples_export_with_engine_names() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/juegos");
+    // Each scene and a few nodes its engine looks for by name.
+    let expected: &[(&str, &[&str])] = &[
+        ("claro_del_bosque", &["roca_LOD0", "roca_LOD2", "caja_collider_box"]),
+        ("mazmorra", &["barril_LOD1", "suelo_collider_box", "muro_s_collider_mesh"]),
+        ("plataformas", &["isla_1-colonly", "pinchos-convcolonly", "moneda_0"]),
+        ("props_unreal", &["UBX_cajon", "USP_piedra", "UCX_farol", "piedra_LOD1"]),
+    ];
+    for (name, nodes) in expected {
+        // Small maps and few rays keep the test quick; the scripts are otherwise used as they are.
+        let src = std::fs::read_to_string(dir.join(format!("{name}.sculta")))
+            .expect("read example")
+            .replace("size=512", "size=16")
+            .replace("size=256", "size=16")
+            .replace("size=128", "size=16")
+            .replace("samples=48", "samples=4")
+            .replace("samples=32", "samples=4");
+        let j = scene_json(&eval(&src));
+        let names = node_names(&j);
+        for n in *nodes {
+            assert!(names.iter().any(|x| x == n), "{name}: missing node {n} in {names:?}");
+        }
+    }
+}

@@ -1,0 +1,38 @@
+# Pack de props para Unreal: cada objeto low-poly lleva el detalle de una versión alta
+# horneado como mapa de normales, sombra de contacto (AO), LODs y una colisión con los
+# prefijos de Unreal (UBX_, USP_, UCX_), que Unreal reconoce al importar el FBX o glTF.
+# sculta eval --scene examples/juegos/props_unreal.sculta -o props_unreal.glb
+
+# Cajón: la versión alta tiene marco, tablas con ranuras y una diagonal; la baja es una
+# caja de 12 caras que recibe todo ese detalle en el mapa de normales.
+_cajon_alto = box(0.92, 0.92, 0.92, at=(0, 0, 0.5))
+    | cut([cyl(0.018, 0.8, axis=x, segs=8, at=(0, (2 * floor(i / 3) - 1) * 0.46, 0.3 + 0.2 * (i - 3 * floor(i / 3)))) for i in range(6)])
+    | add([box(1, 0.12, 0.12, at=(0, (2 * floor(i / 2) - 1) * 0.44, 0.06 + 0.88 * (i - 2 * floor(i / 2)))) | bevel(all, 0.035) for i in range(4)])
+    | add([box(0.12, 1, 0.12, at=((2 * floor(i / 2) - 1) * 0.44, 0, 0.06 + 0.88 * (i - 2 * floor(i / 2)))) | bevel(all, 0.035) for i in range(4)])
+    | add([box(0.12, 0.12, 1, at=((2 * floor(i / 2) - 1) * 0.44, (2 * (i - 2 * floor(i / 2)) - 1) * 0.44, 0.5)) | bevel(all, 0.035) for i in range(4)])
+    | add([box(1.15, 0.08, 0.1, at=(0, s, 0)) | bevel(all, 0.03) | rot(0, 45, 0) | move(0, 0, 0.5) for s in [-0.47, 0.47]])
+cajon = box(1, 1, 1, z0=0) | bevel(all, 0.02) | move(-2.5, 0, 0)
+    | mat("madera", color=(0.62, 0.42, 0.24), roughness=0.75)
+    | unwrap() | bake_normal(_cajon_alto | move(-2.5, 0, 0), size=512)
+collider("cajon", "box", naming="unreal")
+
+# Piedra: icosfera deformada con el shader de roca, con LODs y colisión esférica.
+_piedra_alta = icosphere(0.7, 5) | deform("displace", "rock", strength=0.12, tile=1, seed=3) | scale(1, 0.8, 0.6)
+piedra = icosphere(0.7, 2) | scale(1, 0.8, 0.6) | move(0, 0, 0.35)
+    | mat("roca", color=(0.5, 0.48, 0.45), roughness=0.9)
+    | unwrap() | bake_normal(_piedra_alta | move(0, 0, 0.35), size=512)
+collider("piedra", "sphere", naming="unreal")
+lods("piedra", [0.5, 0.25])
+
+# Farol: estructura de metal, vidrio transparente y una llama que late. Colisión convexa.
+farol = cyl(0.25, 0.08, segs=8, z0=0) | add([cyl(0.025, 0.5, segs=6, at=(0.2 * cos(pi * i / 2), 0.2 * sin(pi * i / 2), 0.33)) for i in range(4)])
+    | add(cone(0.3, 0.05, 0.25, segs=8, at=(0, 0, 0.7))) | add(torus(0.08, 0.015, at=(0, 0, 0.9), rot=(90, 0, 0)))
+    | move(2.5, 0, 0) | shader("rusty_metal", size=128)
+vidrio = cyl(0.18, 0.5, segs=8, at=(2.5, 0, 0.33)) | mat("vidrio", color=(1, 0.9, 0.7, 0.35), roughness=0.1)
+llama = icosphere(0.1, 2) | scale(1, 1, 1.6) | move(2.5, 0, 0.35)
+    | mat("luz", color=(1, 0.7, 0.3), emissive=(1, 0.55, 0.15)) | pivot("center")
+animate("llama", preset="pulse", amount=0.15, duration=0.8)
+collider("farol", "convex", naming="unreal", max_verts=32)
+
+# Suelo de muestra para ver la sombra de contacto.
+suelo = box(8, 3, 0.1, at=(0, 0, -0.05)) | shader("stone_tiles", size=256, tile=1) | bake_ao(size=512, with=["cajon", "piedra_LOD0", "farol"])

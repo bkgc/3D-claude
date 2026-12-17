@@ -23,6 +23,20 @@ sculta eval --scene examples/juegos/claro_del_bosque.sculta -o claro.glb
 
 El ejemplo completo está en [examples/juegos/claro_del_bosque.sculta](../../examples/juegos/claro_del_bosque.sculta).
 
+## Más ejemplos
+
+| Escena | Motor | Qué muestra |
+|---|---|---|
+| [mazmorra.sculta](../../examples/juegos/mazmorra.sculta) | Unity | Sala modular con AO horneado entre muros, suelo y columnas; puerta en arco con colisión de malla; antorchas animadas; barriles con LODs; escombros repartidos. |
+| [plataformas.sculta](../../examples/juegos/plataformas.sculta) | Godot | Islas, plataforma móvil, monedas como instancias animadas, pinchos y bandera; colisiones con los sufijos de Godot. |
+| [props_unreal.sculta](../../examples/juegos/props_unreal.sculta) | Unreal | Cajón y piedra con normales horneadas desde versiones altas, farol con vidrio; colisiones `UBX_`, `USP_`, `UCX_`. |
+
+![Sala de mazmorra](../images/juegos/mazmorra.png)
+
+![Nivel de plataformas para Godot](../images/juegos/plataformas.png)
+
+![Cajón, piedra y farol con normales horneadas](../images/juegos/props_unreal.png)
+
 ## Instrucciones
 
 | Instrucción | Qué hace |
@@ -77,6 +91,11 @@ los demás con *Visibility Range*.
 
 - Pon `lightmap_uv()` y los horneados al final de cada parte: una operación que cambia la malla
   después (bevel, subsurf, booleanas) los descarta.
+- Pon `mat()` o `shader()` antes de `bake_ao` y `bake_normal`: cambian el material entero y
+  con él los mapas ya horneados.
+- Un mapa de normales solo guarda pendientes. Para que se vean tablas o marcos en la versión
+  baja, bisela los bordes de la versión alta (en `props_unreal.sculta` el marco del cajón lleva
+  `bevel`).
 - El AO se hornea sobre la malla completa (`_LOD0`). Los LOD más bajos lo reciben por sus UV, con
   algo menos de precisión.
 - `lods` no acepta partes animadas ni con esqueleto.
