@@ -23,6 +23,21 @@ sculta eval --scene examples/juegos/mazmorra.sculta -o mazmorra.glb
 
 ![Mazmorra](../docs/images/juegos/mazmorra.png)
 
+## Efectos en hojas de sprites
+
+[examples/vfx/](vfx/) · Guía: [efectos-vfx.md](../docs/how-to/efectos-vfx.md)
+
+![Efectos animados](../docs/images/vfx/efectos.gif)
+
+| Archivo | Qué es |
+|---|---|
+| `hacer_efectos.sh` | Las ocho hojas de la guía y dos variantes de color con `sculta vfx`. |
+| `unity/Sculta3DClaudeVfx.cs` | Menú de Unity que arma material y Particle System desde la hoja y su `.json`. |
+
+```sh
+sculta vfx magia --color "#3ddc84" -o fx/magia_verde
+```
+
 ## Materiales y shaders procedurales
 
 [examples/shaders/](shaders/) · 24 presets (madera, mármol, ladrillos, oro, lava, vidrio...) que se

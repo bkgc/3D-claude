@@ -49,6 +49,7 @@ pub mod step_brep;
 pub mod units;
 pub mod uv;
 pub mod uv_policy;
+pub mod vfx;
 
 pub use analytic::{AnalyticSurface, SurfaceRef, MIN_ANALYTIC_CURVED_SEGS};
 pub use export_opts::{ExportSettings, GlbOptions};
