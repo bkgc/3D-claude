@@ -289,6 +289,39 @@ Guía: [docs/how-to/personajes-con-esqueleto.md](docs/how-to/personajes-con-esqu
 Ejemplos: [examples/kaykit_personajes/](examples/kaykit_personajes/) (KayKit Character
 Animations 1.1, CC0, Kay Lousberg).
 
+### Herramientas para videojuegos
+
+Lo que se hace en Blender antes de exportar a un motor, en una línea cada cosa: UV de lightmap,
+AO y normales horneados, LODs, colisiones con los nombres de Unity, Godot o Unreal, y objetos
+repartidos sobre una superficie.
+
+```text
+roca = roca | unwrap() | bake_normal(_roca_alta, size=512)     # detalle de la malla densa
+suelo = suelo | lightmap_uv() | bake_ao(with=["roca", "caja"]) # UV 2 y oclusión ambiental
+collider("roca", "convex", max_verts=32)                         # roca_collider_convex
+lods("roca", [0.5, 0.2])                                         # roca_LOD0, _LOD1, _LOD2
+scatter(_piedrita, on="suelo", faces="top", count=60, min_dist=0.5)
+```
+
+![Claro del bosque con roca horneada, caja y piedritas repartidas](docs/images/juegos/claro_del_bosque.png)
+
+![LODs de la roca y su colisión convexa](docs/images/juegos/lods_y_colisiones.png)
+
+| Instrucción | Para qué |
+|---|---|
+| `lightmap_uv()` | Segundo juego de UV sin solapes (`uv2` en Unity) |
+| `bake_ao(with=[...])` | Oclusión ambiental horneada en el material |
+| `bake_normal(_alta)` | Mapa de normales de una malla densa sobre una de pocos polígonos |
+| `lods("parte", [0.5, 0.25])` | Niveles de detalle con los nombres que usan Unity y Unreal |
+| `collider("parte", "box"\|"sphere"\|"convex"\|"mesh", naming=)` | Colisiones con los nombres de Unity, Godot o Unreal |
+| `scatter(malla, on="parte", count=, seed=)` | Copias repartidas sobre una superficie, como instancias |
+
+En Unity, el script [examples/juegos/unity/Sculta3DClaudeSetup.cs](examples/juegos/unity/Sculta3DClaudeSetup.cs)
+arma los `LODGroup` y las colisiones del `.glb` con un clic.
+
+Guía: [docs/how-to/juegos.md](docs/how-to/juegos.md).
+Ejemplo: [examples/juegos/](examples/juegos/).
+
 ### Desde Claude
 
 Con el servidor MCP de Sculta conectado, Claude puede modelar, texturizar y exportar con solo

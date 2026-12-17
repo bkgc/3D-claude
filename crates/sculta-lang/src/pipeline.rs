@@ -674,6 +674,9 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "between" => 2,
         "tangents" => 4,
         "decal_anchor" | "anchor" => 6,
+        "lods" => 2,
+        "collider" => 2,
+        "scatter" => 3,
         _ => return None,
     })
 }
@@ -697,7 +700,9 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "decimate" | "lod" | "remesh" | "group" => 1,
         "flat" => 0,
         "pivot" => 1,
-        "smooth" | "unwrap" | "uv" => 2,
+        "smooth" | "unwrap" | "uv" | "lightmap_uv" => 2,
+        "bake_ao" => 1,
+        "bake_normal" | "bake_normals" => 2,
         "tangents" => 3,
         "decal_anchor" | "anchor" => 6,
         "vcolor" | "bake_color" => 1,
@@ -809,6 +814,9 @@ const CALL_NAMES: &[&str] = &[
     "rig_info",
     "inst",
     "instance",
+    "lods",
+    "collider",
+    "scatter",
     "between",
     "tangents",
     "decal_anchor",
@@ -876,6 +884,10 @@ const PIPE_OP_NAMES: &[&str] = &[
     "deform",
     "unwrap",
     "uv",
+    "lightmap_uv",
+    "bake_ao",
+    "bake_normal",
+    "bake_normals",
     "tangents",
     "decal_anchor",
     "anchor",
@@ -1011,6 +1023,12 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent",
             "name",
         ],
+        "lods" => &["part", "ratios", "levels"],
+        "collider" => &["part", "kind", "shape", "naming", "engine", "max_verts", "ratio", "name"],
+        "scatter" => &[
+            "mesh", "proto", "on", "count", "seed", "min_dist", "spacing", "align", "spin", "scale",
+            "max_slope", "sink", "faces", "name", "group",
+        ],
         "units" | "unit" => &["name", "unit"],
         "undo" => &[],
         "box" => &["sx", "x", "w", "width", "sy", "y", "d", "depth", "sz", "z", "h", "height", "rot", "rotate", "at", "center", "z0"],
@@ -1090,6 +1108,9 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "repeat", "src", "preset", "file", "strength", "mid", "tile", "seed",
         ],
         "unwrap" | "uv" => &["angle", "margin"],
+        "lightmap_uv" => &["angle", "margin"],
+        "bake_ao" => &["size", "samples", "distance", "with", "uv"],
+        "bake_normal" | "bake_normals" => &["from", "high", "size", "cage", "distance"],
         "tangents" => &["mode", "origin", "at", "axis"],
         "decal_anchor" | "anchor" => &["name", "size", "at", "origin", "normal", "up", "mode"],
         "shader" => &["src", "preset", "file", "size", "tile", "faces", "tag", "name", "seed", "bump"],
@@ -1164,6 +1185,46 @@ struct PendingLive {
 
 /// Largest mesh (in vertices) whose modifiers are kept live for the `.blend` export.
 const MAX_LIVE_VERTS: usize = 400_000;
+
+/// `size=` (or a positional) for a bake: a power-of-two-friendly pixel size in 8..=4096.
+fn bake_size_kw(kw: &HashMap<String, Val>, positional: Option<&Val>, default: usize, ctx: &str) -> Result<usize, String> {
+    match kw.get("size").or(positional) {
+        Some(v) => {
+            let n = v.as_num(ctx)?;
+            if !(8.0..=4096.0).contains(&n) || n.fract() != 0.0 {
+                return Err(format!("{ctx}: size must be a whole number of pixels in 8..=4096, got {n}"));
+            }
+            Ok(n as usize)
+        }
+        None => Ok(default),
+    }
+}
+
+fn mesh_has_uvs(mesh: &PolyMesh) -> bool {
+    mesh.faces.iter().any(|f| !f.uvs.is_empty() && f.uvs.len() == f.verts.len())
+}
+
+fn baked_texture(name: &str, img: &sculta_core::bake::BakedImage) -> sculta_core::mesh::Texture {
+    sculta_core::mesh::Texture {
+        name: name.to_string(),
+        mime: "image/png",
+        data: std::sync::Arc::from(img.to_png()),
+        sampler: [9729, 9987, 33071, 33071],
+    }
+}
+
+/// Run `f` on every material of `mesh`, adding the default material first when it has none.
+fn for_each_material(mesh: &mut PolyMesh, mut f: impl FnMut(&mut sculta_core::mesh::Material)) {
+    if mesh.materials.is_empty() {
+        mesh.materials.push(sculta_core::mesh::Material::default());
+        for face in &mut mesh.faces {
+            face.mat_id = 0;
+        }
+    }
+    for m in &mut mesh.materials {
+        f(m);
+    }
+}
 
 #[inline]
 fn is_boolean_op(name: &str) -> bool {
@@ -3366,6 +3427,9 @@ impl<'a> Parser<'a> {
                     .map_err(|e| self.map_scene_err(&ctx, e))?;
                 return Ok(Val::Num(added as f64));
             }
+            "lods" => return self.eval_lods(&pos, &kw, &ctx),
+            "collider" => return self.eval_collider(&pos, &kw, &ctx),
+            "scatter" => return self.eval_scatter(&pos, &kw, arg_names, &ctx),
             "between" => {
                 let a = kw
                     .get("a")
@@ -3413,6 +3477,7 @@ impl<'a> Parser<'a> {
             | "color" | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
             | "unwrap" | "uv" | "tangents" | "decal_anchor" | "anchor" | "vcolor"
             | "bake_color" | "shader" | "recolor" | "retexture" | "atlas" | "remesh" | "bisect"
+            | "lightmap_uv" | "bake_ao" | "bake_normal" | "bake_normals"
             | "pivot" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
@@ -3925,6 +3990,26 @@ impl<'a> Parser<'a> {
 
     /// A mesh, or a list of meshes taken as their boolean union, so
     /// `[cyl(...) for i in range(n)] | flat()` and `add([a, b])` work.
+    /// Meshes named by a pipeline argument: a mesh value, a part name, or a list of either.
+    fn meshes_arg(&self, v: &Val, ctx: &str) -> Result<Vec<Arc<PolyMesh>>, String> {
+        match v {
+            Val::Mesh(m) => Ok(vec![Arc::clone(m)]),
+            Val::Str(s) | Val::BareAxis(s) => self
+                .scene
+                .get_part(s)
+                .map(|m| vec![Arc::clone(m)])
+                .map_err(|e| format!("{ctx}: {e}")),
+            Val::List(items) => {
+                let mut out = Vec::new();
+                for it in items {
+                    out.extend(self.meshes_arg(it, ctx)?);
+                }
+                Ok(out)
+            }
+            _ => Err(format!("{ctx}: expected a mesh, a part name or a list of them")),
+        }
+    }
+
     fn mesh_or_union(&mut self, v: Val, ctx: &str) -> Result<Arc<PolyMesh>, String> {
         match v {
             Val::List(items) => {
@@ -5313,6 +5398,127 @@ impl<'a> Parser<'a> {
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(out)
             }
+            "lightmap_uv" => {
+                let angle = kw
+                    .get("angle")
+                    .or_else(|| pos.first())
+                    .map(|v| v.as_num(&ctx))
+                    .transpose()?
+                    .unwrap_or(66.0);
+                let margin = kw
+                    .get("margin")
+                    .or_else(|| pos.get(1))
+                    .map(|v| v.as_num(&ctx))
+                    .transpose()?
+                    .unwrap_or(0.02);
+                if !(0.0..0.25).contains(&margin) {
+                    return Err(format!("{ctx}: margin must be 0..0.25 of the UV square, got {margin}"));
+                }
+                let uv2 = sculta_core::gamedev::lightmap_uvs(&mesh, angle, margin as f32)
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                let overlap = sculta_core::gamedev::uv_overlap_fraction(&mesh, &uv2, 256);
+                mesh.set_uv2(Some(uv2));
+                self.scene.push_note(format!(
+                    "lightmap_uv: TEXCOORD_1 on {} faces, overlap {:.2}%",
+                    mesh.faces.len(),
+                    overlap * 100.0
+                ));
+                Ok(mesh)
+            }
+            "bake_ao" => {
+                let size = bake_size_kw(&kw, pos.first(), 512, &ctx)?;
+                let samples = match kw.get("samples") {
+                    Some(v) => {
+                        let n = v.as_num(&ctx)?;
+                        if !(1.0..=1024.0).contains(&n) {
+                            return Err(format!("{ctx}: samples must be 1..=1024, got {n}"));
+                        }
+                        n as usize
+                    }
+                    None => 64,
+                };
+                let distance = kw.get("distance").map(|v| v.as_num(&ctx)).transpose()?;
+                if let Some(d) = distance {
+                    if !(d.is_finite() && d > 0.0) {
+                        return Err(format!("{ctx}: distance must be a positive length"));
+                    }
+                }
+                let uv_set = match kw.get("uv").map(|v| v.as_num(&ctx)).transpose()? {
+                    // Texture UVs when they are a clean unwrap (every engine reads AO there),
+                    // otherwise the lightmap UVs, made here if the mesh has none yet.
+                    None => {
+                        if sculta_core::gamedev::uv0_is_unique(&mesh) {
+                            0
+                        } else {
+                            1
+                        }
+                    }
+                    Some(u) if u == 0.0 || u == 1.0 => u as u32,
+                    Some(u) => return Err(format!("{ctx}: uv must be 0 (texture UVs) or 1 (lightmap UVs), got {u}")),
+                };
+                if uv_set == 1 && mesh.uv2().is_none() {
+                    let uv2 = sculta_core::gamedev::lightmap_uvs(&mesh, 66.0, 0.02).map_err(|e| format!("{ctx}: {e}"))?;
+                    mesh.set_uv2(Some(uv2));
+                    self.scene.push_note("bake_ao: no lightmap UVs, made them first (as lightmap_uv())".to_string());
+                }
+                if uv_set == 0 && !sculta_core::gamedev::uv0_is_unique(&mesh) {
+                    return Err(format!(
+                        "{ctx}: uv=0 needs texture UVs without overlaps inside the 0..1 square; run `| unwrap()` first or bake on uv=1"
+                    ));
+                }
+                let others = match kw.get("with") {
+                    Some(v) => self.meshes_arg(v, &ctx)?,
+                    None => Vec::new(),
+                };
+                let refs: Vec<&PolyMesh> = others.iter().map(|m| m.as_ref()).collect();
+                let opts = sculta_core::bake::AoOptions { size, samples, distance, uv_set, padding: 4 };
+                let img = sculta_core::bake::bake_ao(&mesh, &refs, &opts).map_err(|e| format!("{ctx}: {e}"))?;
+                let tex = baked_texture("ao", &img);
+                for_each_material(&mut mesh, |m| {
+                    m.occlusion_tex = Some(tex.clone());
+                    m.occlusion_texcoord = uv_set;
+                });
+                self.scene.push_note(format!(
+                    "bake_ao: {size}px, {samples} rays/texel, UV set {uv_set}, {:.0}% of the texture used",
+                    img.coverage * 100.0
+                ));
+                Ok(mesh)
+            }
+            "bake_normal" | "bake_normals" => {
+                let src = kw
+                    .get("from")
+                    .or_else(|| kw.get("high"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing the high-poly source (e.g. `| bake_normal(_high)`)"))?;
+                let high = self.meshes_arg(src, &ctx)?;
+                let size = bake_size_kw(&kw, pos.get(1), 1024, &ctx)?;
+                let cage = kw.get("cage").or_else(|| kw.get("distance")).map(|v| v.as_num(&ctx)).transpose()?;
+                if let Some(c) = cage {
+                    if !(c.is_finite() && c > 0.0) {
+                        return Err(format!("{ctx}: cage must be a positive length"));
+                    }
+                }
+                if !mesh_has_uvs(&mesh) {
+                    let stats = sculta_core::uv::unwrap_lscm(&mut mesh, 45.0, 0.01).map_err(|e| format!("{ctx}: {e}"))?;
+                    self.scene.push_note(format!("bake_normal: no UVs, unwrapped first ({} charts)", stats.charts));
+                }
+                if mesh.tangent_mode().is_none() {
+                    mesh.set_tangent_mode(Some(sculta_core::TangentMode::Mikk));
+                }
+                let refs: Vec<&PolyMesh> = high.iter().map(|m| m.as_ref()).collect();
+                let opts = sculta_core::bake::NormalOptions { size, cage, padding: 4 };
+                let img = sculta_core::bake::bake_normal(&mesh, &refs, &opts).map_err(|e| format!("{ctx}: {e}"))?;
+                let tex = baked_texture("normal", &img);
+                for_each_material(&mut mesh, |m| m.normal_tex = Some(tex.clone()));
+                let hi_faces: usize = high.iter().map(|m| m.faces.len()).sum();
+                self.scene.push_note(format!(
+                    "bake_normal: {} high-poly faces onto {} faces, {size}px, {:.0}% of the texture used",
+                    hi_faces,
+                    mesh.faces.len(),
+                    img.coverage * 100.0
+                ));
+                Ok(mesh)
+            }
             "shader" => {
                 let src = kw
                     .get("src")
@@ -5628,4 +5834,226 @@ pub(crate) fn eval_pipe_inner(scene: &mut Scene, src: &str) -> Result<(), crate:
             .take()
             .unwrap_or(crate::LangError::Message(msg))
     })
+}
+
+impl<'a> Parser<'a> {
+    /// A part name argument (a string), with a helpful error when a mesh value is passed instead.
+    fn part_name_arg<'v>(&self, v: Option<&'v Val>, what: &str, ctx: &str) -> Result<&'v str, String> {
+        match v {
+            Some(Val::Mesh(_)) => Err(format!(
+                "{ctx}: {what} must be a part name in quotes (e.g. \"rock\"), not a mesh value"
+            )),
+            Some(v) => v.as_str(ctx),
+            None => Err(format!("{ctx}: missing {what} (a part name in quotes)")),
+        }
+    }
+
+    /// `lods("rock", [0.5, 0.25])`: turn a finished part into a level-of-detail set.
+    /// The part becomes `rock_LOD0` and each ratio adds a decimated `rock_LODn`, all inside the
+    /// group `rock` (Unity and Unreal build their LOD groups from these names).
+    fn eval_lods(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        let part = self.part_name_arg(kw.get("part").or_else(|| pos.first()), "the part", ctx)?.to_string();
+        let ratios: Vec<f64> = match kw.get("ratios").or_else(|| kw.get("levels")).or_else(|| pos.get(1)) {
+            None => vec![0.5, 0.25],
+            Some(Val::List(items)) => items.iter().map(|v| v.as_num(ctx)).collect::<Result<_, _>>()?,
+            Some(v) => vec![v.as_num(ctx)?],
+        };
+        if ratios.is_empty() || ratios.len() > 7 {
+            return Err(format!("{ctx}: give 1 to 7 ratios, e.g. [0.5, 0.25]"));
+        }
+        let mut prev = 1.0;
+        for &r in &ratios {
+            if !(r > 0.0 && r < prev) {
+                return Err(format!(
+                    "{ctx}: ratios are face fractions of LOD0 and must go down, each in (0, 1): got {ratios:?}"
+                ));
+            }
+            prev = r;
+        }
+        let base = Arc::clone(self.scene.get_part(&part).map_err(|e| format!("{ctx}: {e}"))?);
+        if self.scene.animations().iter().any(|t| t.target == part) || self.scene.is_rig_attached(&part) {
+            return Err(format!(
+                "{ctx}: '{part}' is animated or attached to a rig; make LODs of parts that don't move on their own"
+            ));
+        }
+        let group = match self.scene.part_group(&part) {
+            Some(g) => format!("{g}/{part}"),
+            None => part.clone(),
+        };
+        let mut levels = vec![(*base).clone()];
+        for &r in &ratios {
+            let op_id = self.scene.next_op();
+            let mut lod = sculta_core::ops::decimate_mesh(&base, r, None, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+            // Decimation drops the face UVs; carry them over so baked maps keep lining up.
+            if base.faces.iter().any(|f| !f.uvs.is_empty()) || base.uv2().is_some() {
+                sculta_core::bake::transfer_uvs(&base, &mut lod);
+            }
+            levels.push(lod);
+        }
+        self.scene.remove_part(&part).map_err(|e| format!("{ctx}: {e}"))?;
+        let mut counts = Vec::new();
+        for (i, m) in levels.into_iter().enumerate() {
+            let name = format!("{part}_LOD{i}");
+            counts.push(m.faces.len());
+            self.scene.set_part(name.clone(), m).map_err(|e| self.map_scene_err(ctx, e))?;
+            self.scene.set_part_group(&name, &group).map_err(|e| format!("{ctx}: {e}"))?;
+        }
+        self.scene.push_note(format!(
+            "lods '{part}': faces {}",
+            counts.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" / ")
+        ));
+        Ok(Val::Num(counts.len() as f64))
+    }
+
+    /// `collider("crate", "box"|"sphere"|"convex"|"mesh", naming="unity"|"godot"|"unreal")`:
+    /// add a simple collision mesh for a part, named so the engine treats it as a collider.
+    fn eval_collider(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::gamedev::{collider_mesh, ColliderKind};
+        let part = self.part_name_arg(kw.get("part").or_else(|| pos.first()), "the part", ctx)?.to_string();
+        let kind = match kw.get("kind").or_else(|| kw.get("shape")).or_else(|| pos.get(1)) {
+            Some(v) => ColliderKind::parse(v.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?,
+            None => ColliderKind::Convex,
+        };
+        let naming = kw
+            .get("naming")
+            .or_else(|| kw.get("engine"))
+            .map(|v| v.as_str(ctx))
+            .transpose()?
+            .unwrap_or("unity")
+            .to_ascii_lowercase();
+        if !matches!(naming.as_str(), "unity" | "godot" | "unreal") {
+            return Err(format!("{ctx}: naming must be \"unity\", \"godot\" or \"unreal\", got \"{naming}\""));
+        }
+        let max_verts = match kw.get("max_verts") {
+            Some(v) => {
+                let n = v.as_num(ctx)?;
+                if !(8.0..=255.0).contains(&n) {
+                    return Err(format!("{ctx}: max_verts must be 8..=255 (Unity's convex limit is 255), got {n}"));
+                }
+                n as usize
+            }
+            None => 64,
+        };
+        let ratio = kw.get("ratio").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.25);
+        if !(ratio > 0.0 && ratio <= 1.0) {
+            return Err(format!("{ctx}: ratio must be in (0, 1], got {ratio}"));
+        }
+        let mesh = Arc::clone(self.scene.get_part(&part).map_err(|e| format!("{ctx}: {e}"))?);
+        let col = collider_mesh(&mesh, kind, max_verts, ratio).map_err(|e| format!("{ctx}: {e}"))?;
+        let name = match kw.get("name") {
+            Some(v) => v.as_str(ctx)?.to_string(),
+            None => kind.node_name(&part, &naming),
+        };
+        let faces = col.faces.len();
+        let verts = col.verts.len();
+        self.scene.set_part(name.clone(), col).map_err(|e| self.map_scene_err(ctx, e))?;
+        if let Some(g) = self.scene.part_group(&part).map(str::to_string) {
+            self.scene.set_part_group(&name, &g).map_err(|e| format!("{ctx}: {e}"))?;
+        }
+        self.scene.push_note(format!(
+            "collider '{name}': {} with {verts} vertices, {faces} faces",
+            kind.name()
+        ));
+        Ok(Val::Str(name))
+    }
+
+    /// `scatter(_rock, on="ground", count=40, seed=3, ...)`: GPU-instanced copies of a mesh spread
+    /// over a part's surface (props, grass tufts, debris).
+    fn eval_scatter(
+        &mut self,
+        pos: &[Val],
+        kw: &HashMap<String, Val>,
+        arg_names: &ArgNames,
+        ctx: &str,
+    ) -> Result<Val, String> {
+        let proto = kw
+            .get("mesh")
+            .or_else(|| kw.get("proto"))
+            .or_else(|| pos.first())
+            .ok_or(format!("{ctx}: missing the mesh to scatter (e.g. scatter(_rock, on=\"ground\"))"))?
+            .as_mesh(ctx)?;
+        let on = self.part_name_arg(kw.get("on").or_else(|| pos.get(1)), "on= (the surface part)", ctx)?.to_string();
+        let surface = Arc::clone(self.scene.get_part(&on).map_err(|e| format!("{ctx}: {e}"))?);
+        let mut p = sculta_core::gamedev::ScatterParams::default();
+        if let Some(v) = kw.get("count").or_else(|| pos.get(2)) {
+            let n = v.as_num(ctx)?;
+            if !(1.0..=10_000.0).contains(&n) {
+                return Err(format!("{ctx}: count must be 1..=10000, got {n}"));
+            }
+            p.count = n as usize;
+        }
+        if let Some(v) = kw.get("seed") {
+            let n = v.as_num(ctx)?;
+            if !(n >= 0.0 && n.fract() == 0.0) {
+                return Err(format!("{ctx}: seed must be a whole number >= 0"));
+            }
+            p.seed = n as u64;
+        }
+        if let Some(v) = kw.get("min_dist").or_else(|| kw.get("spacing")) {
+            p.min_dist = v.as_num(ctx)?.max(0.0);
+        }
+        if let Some(v) = kw.get("align") {
+            p.align = match v {
+                Val::Bool(b) => f64::from(u8::from(*b)),
+                v => v.as_num(ctx)?.clamp(0.0, 1.0),
+            };
+        }
+        if let Some(v) = kw.get("spin") {
+            p.spin = v.as_bool(ctx)?;
+        }
+        if let Some(v) = kw.get("scale") {
+            p.scale = match v {
+                Val::List(items) if items.len() == 2 => (items[0].as_num(ctx)?, items[1].as_num(ctx)?),
+                v => {
+                    let s = v.as_num(ctx)?;
+                    (s, s)
+                }
+            };
+        }
+        if let Some(v) = kw.get("max_slope") {
+            p.max_slope_deg = Some(v.as_num(ctx)?);
+        }
+        if let Some(v) = kw.get("sink") {
+            p.sink = v.as_num(ctx)?;
+        }
+        let faces: Vec<usize> = match kw.get("faces").map(|v| v.as_str(ctx)).transpose()? {
+            None => (0..surface.faces.len()).collect(),
+            Some(sel) => {
+                let fs = FaceSelector::parse_simple(sel).map_err(|e| format!("{ctx}: {e}"))?;
+                fs.select(&surface)
+            }
+        };
+        if faces.is_empty() {
+            return Err(format!("{ctx}: faces= matches no faces of '{on}'"));
+        }
+        let transforms = sculta_core::gamedev::scatter(&surface, &faces, &p).map_err(|e| format!("{ctx}: {e}"))?;
+        if transforms.is_empty() {
+            return Err(format!("{ctx}: no room for any instance on '{on}' (check max_slope= and min_dist=)"));
+        }
+        let default_name = arg_names
+            .pos
+            .first()
+            .and_then(|o| o.as_deref())
+            .or_else(|| arg_names.kw.get("mesh").map(String::as_str))
+            .map(|s| s.trim_start_matches('_'))
+            .filter(|s| !s.is_empty())
+            .unwrap_or("scatter");
+        let name = kw.get("name").map(|v| v.as_str(ctx)).transpose()?.unwrap_or(default_name).to_string();
+        let group = match kw.get("group") {
+            Some(v) => Some(v.as_str(ctx)?.to_string()),
+            None => self.scene.part_group(&on).map(str::to_string),
+        };
+        let placed = transforms.len();
+        if placed < p.count {
+            self.scene.push_note(format!(
+                "scatter '{name}': placed {placed} of {} (min_dist= or max_slope= left no room for more)",
+                p.count
+            ));
+        }
+        let added = self
+            .scene
+            .add_instances(name, proto, transforms, group)
+            .map_err(|e| self.map_scene_err(ctx, e))?;
+        Ok(Val::Num(added as f64))
+    }
 }

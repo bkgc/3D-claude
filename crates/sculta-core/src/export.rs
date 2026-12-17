@@ -181,7 +181,19 @@ struct GlbTextures<'a> {
 impl<'a> GlbTextures<'a> {
     /// Point `obj` (a glTF material) at the material's images. A primitive without `TEXCOORD_0`
     /// has nothing to sample them with, so it gets the material without them.
-    fn attach(&mut self, obj: &mut serde_json::Value, mat: &'a Material, has_uvs: bool) {
+    /// `has_uv2` says every primitive drawn with the material carries `TEXCOORD_1`, which an
+    /// occlusion map baked on the lightmap UVs needs.
+    fn attach(&mut self, obj: &mut serde_json::Value, mat: &'a Material, has_uvs: bool, has_uv2: bool) {
+        if let Some(t) = &mat.occlusion_tex {
+            let ok = if mat.occlusion_texcoord == 1 { has_uv2 } else { has_uvs };
+            if ok {
+                let mut o = serde_json::json!({ "index": self.index(t) });
+                if mat.occlusion_texcoord == 1 {
+                    o["texCoord"] = serde_json::json!(1);
+                }
+                obj["occlusionTexture"] = o;
+            }
+        }
         if !has_uvs {
             return;
         }
@@ -347,14 +359,16 @@ fn normalize_f32_unit(n: [f32; 3], fallback: [f32; 3], yup: bool) -> [f32; 3] {
     }
 }
 
-struct PackedGlbPrim {
+pub(crate) struct PackedGlbPrim {
     gid: usize,
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
-    tangents: Vec<[f32; 4]>,
+    pub(crate) positions: Vec<[f32; 3]>,
+    pub(crate) normals: Vec<[f32; 3]>,
+    pub(crate) uvs: Vec<[f32; 2]>,
+    /// Second UV set (`TEXCOORD_1`, lightmap UVs), already V-flipped for glTF.
+    pub(crate) uvs2: Vec<[f32; 2]>,
+    pub(crate) tangents: Vec<[f32; 4]>,
     colors: Vec<[u16; 4]>,
-    indices: Vec<u32>,
+    pub(crate) indices: Vec<u32>,
     bmin: [f32; 3],
     bmax: [f32; 3],
 }
@@ -569,7 +583,7 @@ fn compute_group_tangents(
 /// Build per-material-group compacted, unconditionally welded triangle primitives with
 /// strictly unit-length normals for compact, engine-clean glTF 2.0 export.
 /// Positions are scaled by `scale` (`unit.meters_per_unit()`) to glTF metres.
-fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbPrim> {
+pub(crate) fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbPrim> {
     let pos_quant = 1e6 / scale.clamp(1e-12, 1.0);
     let conv = |p: Vec3| -> [f32; 3] {
         if yup {
@@ -596,7 +610,10 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         }
         _ => None,
     };
-    let mut group_has_uvs = vec![force_tangents; num_groups];
+    let uv2_all = mesh.uv2();
+    // Engines (and Blender's importer) only read TEXCOORD_1 next to a TEXCOORD_0, so a mesh with
+    // lightmap UVs always gets a first UV set too (a copy of the lightmap UVs when it has none).
+    let mut group_has_uvs = vec![force_tangents || uv2_all.is_some(); num_groups];
     let mut group_has_colors = vec![false; num_groups];
     let mut group_face_counts = vec![0usize; num_groups];
     for f in &mesh.faces {
@@ -615,7 +632,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
     }
     let (corner_normals_flat, corner_offsets) = mesh.compute_corner_normals_flat();
 
-    type WeldKey = ([i64; 3], [i64; 3], [u32; 2], [u16; 4]);
+    type WeldKey = ([i64; 3], [i64; 3], [u32; 2], [u16; 4], [u32; 2]);
 
     #[inline]
     fn hash_weld_key(k: &WeldKey) -> u64 {
@@ -639,6 +656,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
             | ((k.3[2] as u64) << 32)
             | ((k.3[3] as u64) << 48);
         h ^= col64.wrapping_mul(0x5899_65CC_7537_4CC3);
+        h ^= ((k.4[0] as u64) | ((k.4[1] as u64) << 32)).wrapping_mul(0x2545_F491_4F6C_DD1D);
         h ^ (h >> 32)
     }
 
@@ -646,6 +664,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         positions: Vec<[f32; 3]>,
         normals: Vec<[f32; 3]>,
         uvs: Vec<[f32; 2]>,
+        uvs2: Vec<[f32; 2]>,
         colors: Vec<[u16; 4]>,
         indices: Vec<u32>,
         bmin: [f32; 3],
@@ -667,6 +686,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                 } else {
                     Vec::new()
                 },
+                uvs2: Vec::new(),
                 colors: if has_cols {
                     Vec::with_capacity(v_est)
                 } else {
@@ -752,6 +772,12 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                             if u[0].is_finite() { u[0] } else { 0.0 },
                             if u[1].is_finite() { u[1] } else { 0.0 },
                         ]
+                    } else if let Some(u2) = uv2_all {
+                        let c = u2[fi][ci];
+                        [
+                            if c[0].is_finite() { c[0] } else { 0.0 },
+                            if c[1].is_finite() { c[1] } else { 0.0 },
+                        ]
                     } else if let Some((r_orig, r_ax, e1, e2)) = radial_frame {
                         let rel = v - r_orig;
                         let x_loc = rel.dot(e1);
@@ -802,6 +828,15 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                     None => [0, 0],
                 };
                 let col_key = col_opt.unwrap_or([0, 0, 0, 0]);
+                let uv2_opt = uv2_all.map(|u| {
+                    let c = u[fi][ci];
+                    let fin = |x: f32| if x.is_finite() { x } else { 0.0 };
+                    [fin(c[0]), 1.0 - fin(c[1])]
+                });
+                let uv2_key = match uv2_opt {
+                    Some(uv) => [uv_bits(uv[0]), uv_bits(uv[1])],
+                    None => [0, 0],
+                };
                 let key = (
                     [
                         (p[0] as f64 * pos_quant).round() as i64,
@@ -815,6 +850,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                     ],
                     uv_key,
                     col_key,
+                    uv2_key,
                 );
                 if (grp.keys.len() + 1) * 2 > grp.slots.len() {
                     grp.grow_table();
@@ -837,6 +873,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                         }
                         if let Some(col) = col_opt {
                             grp.colors.push(col);
+                        }
+                        if let Some(uv2) = uv2_opt {
+                            grp.uvs2.push(uv2);
                         }
                         break id;
                     }
@@ -868,6 +907,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                 positions: g.positions,
                 normals: g.normals,
                 uvs: g.uvs,
+                uvs2: g.uvs2,
                 tangents,
                 colors: g.colors,
                 indices: g.indices,
@@ -947,6 +987,17 @@ pub(crate) fn write_named_glb_bytes(
                 bin.extend_from_slice(&uv[1].to_le_bytes());
             }
             Some((uv_off, p.uvs.len() * 8))
+        } else {
+            None
+        };
+
+        let uv2_slice = if !p.uvs2.is_empty() {
+            let uv_off = bin.len();
+            for uv in &p.uvs2 {
+                bin.extend_from_slice(&uv[0].to_le_bytes());
+                bin.extend_from_slice(&uv[1].to_le_bytes());
+            }
+            Some((uv_off, p.uvs2.len() * 8))
         } else {
             None
         };
@@ -1032,6 +1083,23 @@ pub(crate) fn write_named_glb_bytes(
             None
         };
 
+        let uv2_acc_opt = if let Some((uv_off, uv_blen)) = uv2_slice {
+            let uv_bv = bv_idx;
+            let uv_acc = acc_idx;
+            bv_idx += 1;
+            acc_idx += 1;
+            bviews_json.push_str(&format!(
+                r#",{{"buffer":0,"byteOffset":{uv_off},"byteLength":{uv_blen},"target":34962}}"#
+            ));
+            accs_json.push_str(&format!(
+                r#",{{"bufferView":{uv_bv},"componentType":5126,"count":{},"type":"VEC2"}}"#,
+                p.uvs2.len(),
+            ));
+            Some(uv_acc)
+        } else {
+            None
+        };
+
         let tan_acc_opt = if let Some((tan_off, tan_blen)) = tan_slice {
             let tan_bv = bv_idx;
             let tan_acc = acc_idx;
@@ -1082,6 +1150,9 @@ pub(crate) fn write_named_glb_bytes(
         if let Some(uv_acc) = uv_acc_opt {
             attrs.push_str(&format!(r#","TEXCOORD_0":{uv_acc}"#));
         }
+        if let Some(uv_acc) = uv2_acc_opt {
+            attrs.push_str(&format!(r#","TEXCOORD_1":{uv_acc}"#));
+        }
         if let Some(tan_acc) = tan_acc_opt {
             attrs.push_str(&format!(r#","TANGENT":{tan_acc}"#));
         }
@@ -1106,17 +1177,20 @@ pub(crate) fn write_named_glb_bytes(
     let mats_json = if has_mats {
         // A material samples its images only if every primitive drawn with it has TEXCOORD_0.
         let mut gid_uvs: Vec<Option<bool>> = vec![None; mesh.materials.len()];
+        let mut gid_uvs2: Vec<Option<bool>> = vec![None; mesh.materials.len()];
         for p in &prims {
             let e = &mut gid_uvs[p.gid];
             *e = Some(e.unwrap_or(true) && !p.uvs.is_empty());
+            let e2 = &mut gid_uvs2[p.gid];
+            *e2 = Some(e2.unwrap_or(true) && !p.uvs2.is_empty());
         }
         let mats: Vec<serde_json::Value> = mesh
             .materials
             .iter()
-            .zip(&gid_uvs)
-            .map(|(mat, uvs)| {
+            .zip(gid_uvs.iter().zip(&gid_uvs2))
+            .map(|(mat, (uvs, uvs2))| {
                 let mut obj = build_gltf_material(mat, &mut used_extensions);
-                textures.attach(&mut obj, mat, uvs.unwrap_or(false));
+                textures.attach(&mut obj, mat, uvs.unwrap_or(false), uvs2.unwrap_or(false));
                 obj
             })
             .collect();
@@ -1360,6 +1434,19 @@ pub(crate) fn write_grouped_scene_glb(
                 accessors.push(serde_json::json!({"bufferView":uv_bv,"componentType":5126,"count":p.uvs.len(),"type":"VEC2"}));
                 attrs["TEXCOORD_0"] = serde_json::json!(uv_acc);
             }
+            if !p.uvs2.is_empty() {
+                let uv_off = bin.len();
+                for uv in &p.uvs2 {
+                    for c in uv {
+                        bin.extend_from_slice(&c.to_le_bytes());
+                    }
+                }
+                let uv_bv = bviews.len();
+                bviews.push(serde_json::json!({"buffer":0,"byteOffset":uv_off,"byteLength":p.uvs2.len()*8,"target":34962}));
+                let uv_acc = accessors.len();
+                accessors.push(serde_json::json!({"bufferView":uv_bv,"componentType":5126,"count":p.uvs2.len(),"type":"VEC2"}));
+                attrs["TEXCOORD_1"] = serde_json::json!(uv_acc);
+            }
             if !p.tangents.is_empty() {
                 let tan_off = bin.len();
                 for tan in &p.tangents {
@@ -1418,13 +1505,16 @@ pub(crate) fn write_grouped_scene_glb(
             if has_mats {
                 let mat = &mesh.materials[p.gid];
                 let mut obj = build_gltf_material(mat, &mut used_extensions);
-                textures.attach(&mut obj, mat, !p.uvs.is_empty());
+                textures.attach(&mut obj, mat, !p.uvs.is_empty(), !p.uvs2.is_empty());
                 // Same factors but different images (or none) must stay separate materials.
                 let key = format!(
-                    "{}:{}:{}",
+                    "{}:{}:{}:{}:{}:{}",
                     gltf_material_dedup_key(mat),
                     obj["pbrMetallicRoughness"]["baseColorTexture"],
-                    obj["emissiveTexture"]
+                    obj["emissiveTexture"],
+                    obj["normalTexture"],
+                    obj["occlusionTexture"],
+                    obj["pbrMetallicRoughness"]["metallicRoughnessTexture"]
                 );
                 let mslot = *mat_dedup.entry(key).or_insert_with(|| {
                     let idx = gltf_materials.len();

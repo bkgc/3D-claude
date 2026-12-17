@@ -1,0 +1,36 @@
+# Claro del bosque listo para un motor de juegos: suelo con UV de lightmap y AO horneado,
+# una roca con su mapa de normales horneado desde una versión detallada, LODs, colisiones
+# y rocas pequeñas dispersas con instancias de GPU.
+# sculta eval --scene examples/juegos/claro_del_bosque.sculta -o claro.glb
+
+# Suelo: una losa con ondulaciones suaves.
+suelo = box(12, 12, 0.4) | subsurf(3, crease=true) | deform("displace", "grass", strength=0.25, tile=4, seed=7)
+      | mat("pasto", color=(0.32, 0.5, 0.22), roughness=0.9)
+
+# Roca: la versión detallada (_roca_alta) solo sirve para hornear el mapa de normales.
+_roca_alta = icosphere(1, 5) | scale(1.3, 1, 0.8) | deform("displace", "rock", strength=0.18, tile=0.6, seed=3)
+roca = icosphere(1, 2) | scale(1.3, 1, 0.8) | move(2, 1, 0.7)
+     | mat("piedra", color=(0.55, 0.53, 0.5), roughness=0.8)
+_roca_alta = _roca_alta | move(2, 1, 0.7)
+roca = roca | unwrap() | bake_normal(_roca_alta, size=512)
+
+# Una caja de madera con colisión de caja.
+caja = box(0.8, 0.8, 0.8) | bevel(all, 0.04) | move(-2.5, -1.5, 0.6)
+     | mat("madera", color=(0.6, 0.42, 0.25), roughness=0.7)
+
+# UV de lightmap en todo lo estático y AO horneado con lo que lo rodea.
+suelo = suelo | lightmap_uv() | bake_ao(size=512, samples=48, with=["roca", "caja"])
+roca  = roca | lightmap_uv() | bake_ao(size=256, samples=48, with=["suelo", "caja"])
+caja  = caja | lightmap_uv() | bake_ao(size=128, samples=32, with=["suelo"])
+
+# Colisiones con los nombres de Unity; unity/Sculta3DClaudeSetup.cs las convierte en colliders.
+collider("suelo", "mesh", ratio=0.2)
+collider("roca", "convex", max_verts=32)
+collider("caja", "box")
+
+# Niveles de detalle de la roca: roca_LOD0, roca_LOD1, roca_LOD2 en el grupo "roca".
+lods("roca", [0.5, 0.2])
+
+# Piedritas dispersas sobre el suelo, sin pendientes fuertes y separadas entre sí.
+_piedrita = icosphere(0.12, 1) | scale(1.4, 1, 0.7) | mat("piedra", color=(0.5, 0.48, 0.45))
+scatter(_piedrita, on="suelo", faces="top", count=60, seed=4, min_dist=0.5, scale=(0.6, 1.6), max_slope=25, sink=0.03)

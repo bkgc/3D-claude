@@ -238,6 +238,13 @@ pub struct Material {
     /// as `extras.sculta_tile` so Blender's bump matches the baked normal map.
     #[serde(skip)]
     pub shader_tile: f32,
+    /// glTF `occlusionTexture` (ambient occlusion in R; G and B carry the same value so Unity's
+    /// G-channel occlusion slot reads it too). Sampled with `TEXCOORD_<occlusion_texcoord>`.
+    #[serde(skip)]
+    pub occlusion_tex: Option<Texture>,
+    /// UV set the occlusion map uses: `0` (the mesh UVs) or `1` (the lightmap UVs from `lightmap_uv`).
+    #[serde(skip)]
+    pub occlusion_texcoord: u32,
 }
 
 impl Default for Material {
@@ -268,6 +275,8 @@ impl Default for Material {
             tex_preview_color: None,
             shader_graph: None,
             shader_tile: 0.0,
+            occlusion_tex: None,
+            occlusion_texcoord: 0,
         }
     }
 }
@@ -347,6 +356,21 @@ pub struct MeshRenderMeta {
     /// `.blend` export reads it, and it is never serialized.
     #[serde(skip)]
     pub live: Option<Box<crate::modifiers::LiveStack>>,
+    /// Second UV set (glTF `TEXCOORD_1`, Unity `uv2`), one list of corner UVs per face, made by
+    /// `lightmap_uv`. Only valid while the face list keeps the same shape (see [`PolyMesh::uv2`]).
+    #[serde(skip)]
+    pub uv2: Option<std::sync::Arc<Vec<Vec<[f32; 2]>>>>,
+}
+
+impl MeshRenderMeta {
+    /// True when nothing is set, so the box can be dropped.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.tangent_mode.is_none()
+            && self.decal_anchors.is_empty()
+            && self.live.is_none()
+            && self.uv2.is_none()
+    }
 }
 /// Tangent-frame generation policy for glTF 2.0 `TANGENT` (`VEC4`) export.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -801,7 +825,7 @@ impl PolyMesh {
             None => {
                 if let Some(ref mut meta) = self.render_meta {
                     meta.tangent_mode = None;
-                    if meta.decal_anchors.is_empty() && meta.live.is_none() {
+                    if meta.is_empty() {
                         self.render_meta = None;
                     }
                 }
@@ -866,7 +890,33 @@ impl PolyMesh {
             None => {
                 if let Some(ref mut meta) = self.render_meta {
                     meta.live = None;
-                    if meta.tangent_mode.is_none() && meta.decal_anchors.is_empty() {
+                    if meta.is_empty() {
+                        self.render_meta = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The second UV set (`TEXCOORD_1`) when it still matches this mesh's faces corner for corner.
+    #[must_use]
+    pub fn uv2(&self) -> Option<&[Vec<[f32; 2]>]> {
+        let uv2 = self.render_meta.as_ref()?.uv2.as_deref()?;
+        (uv2.len() == self.faces.len() && uv2.iter().zip(&self.faces).all(|(u, f)| u.len() == f.verts.len()))
+            .then_some(uv2.as_slice())
+    }
+
+    /// Set or clear the second UV set (one corner list per face).
+    pub fn set_uv2(&mut self, uv2: Option<Vec<Vec<[f32; 2]>>>) {
+        match uv2 {
+            Some(u) => {
+                self.render_meta.get_or_insert_with(|| Box::new(MeshRenderMeta::default())).uv2 =
+                    Some(std::sync::Arc::new(u));
+            }
+            None => {
+                if let Some(ref mut meta) = self.render_meta {
+                    meta.uv2 = None;
+                    if meta.is_empty() {
                         self.render_meta = None;
                     }
                 }

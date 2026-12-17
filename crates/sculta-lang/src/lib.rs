@@ -181,7 +181,7 @@ add(b,at=) cut(b,at=) intersect(b) boolean("union"|"difference"|"intersect",b,at
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|seam|between(a,b)|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,tangents,decimate,vcolor,shader) remesh(remesh,bisect,load) scene(group,inst,decal_anchor,animate,character)"#;
+Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,tangents,decimate,vcolor,shader) remesh(remesh,bisect,load) scene(group,inst,decal_anchor,animate,character) game(lightmap_uv,bake_ao,bake_normal,lods,collider,scatter)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -218,6 +218,12 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "rig_shape" => Some("rig_shape(\"hero\", \"head\", 1.5)"),
         "rig_info" => Some("rig_info(\"hero\")"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
+        "lightmap_uv" => Some("lightmap_uv(angle=66, margin=0.02)"),
+        "bake_ao" => Some("bake_ao(size=512, samples=64, distance=, with=[\"part\", mesh, ...], uv=0|1)"),
+        "bake_normal" | "bake_normals" => Some("bake_normal(high_mesh_or_\"part\", size=1024, cage=)"),
+        "lods" => Some("lods(\"part\", [0.5, 0.25])"),
+        "collider" => Some("collider(\"part\", \"box\"|\"sphere\"|\"convex\"|\"mesh\", naming=\"unity\"|\"godot\"|\"unreal\", max_verts=64, ratio=0.25, name=)"),
+        "scatter" => Some("scatter(_mesh, on=\"part\", count=50, seed=1, faces=, min_dist=0, align=0..1, spin=true, scale=(min,max), max_slope=deg, sink=0, name=, group=)"),
         _ => None,
     }
 }
@@ -276,7 +282,17 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Skinned characters (KayKit style): `rig(\"hero\", \"Mannequin_Medium.glb\")` loads a .glb with a skin as a skeleton character (no file: the empty KayKit Rig_Medium skeleton, 23 bones root/hips/spine/chest/head/upperarm.l/lowerarm.l/wrist.l/hand.l/handslot.l/upperleg.l/lowerleg.l/foot.l/toes.l and .r); `rig_clips(\"hero\", \"Rig_Medium_General.glb\", only=[...])` adds animations from a .glb on the same skeleton; `rig_clip(\"hero\", presets=\"all\")` adds dance, clap, bow, nod, shake_head, victory, point; `rig_clip(\"hero\", \"fast_run\", from=\"Running_A\", speed=1.5|mirror=true|reverse=true|upper=\"clap\")` derives a clip; `rig_clip(\"hero\", \"look\", bone=\"head\", times=[0,0.6,1.2], rot=[(0,0,0),(0,0,40),(0,0,0)], base=\"stand\"|\"rest\"|\"Idle_A\")` keys bones (degrees XYZ about the character's axes: X its left, Y its back, Z up; repeat per bone); `rig_paint(\"hero\", color=, texture=false, metallic=, roughness=)`, `rig_shape(\"hero\", \"head\", 1.5)`; `rig_character(\"knight\", hair=\"helmet\", weapon=\"sword\", shield=true)` builds a new character from primitives on that skeleton; `rig_attach(\"hero\", [\"hat\"], bone=\"head\", frame=\"bone\"|\"rig\")` binds parts to a bone; `rig_info(\"hero\")`. Export with --scene to .glb (skin, one animation per clip) or .blend (one armature per character, one action per clip).\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene)")),
+        "game" | "games" | "gamedev" | "juegos" => Ok(
+            "Sculta-Pipe // Game-ready assets (Unity, Godot, Unreal):\n\
+             - `part | lightmap_uv(angle=66, margin=0.02)` — second, non-overlapping UV set exported as glTF `TEXCOORD_1` (Unity `uv2`, the lightmap UVs). A mesh without texture UVs also gets a copy as `TEXCOORD_0`. Topology ops after it drop it, so add it last\n\
+             - `part | bake_ao(size=512, samples=64, distance=, with=[\"floor\", _rock], uv=)` — ray-traced ambient occlusion of the part (occluded by itself and by `with=` parts or meshes) into the material's glTF `occlusionTexture`. Default UV set: the texture UVs when they are a clean `unwrap()`, otherwise the lightmap UVs (made on the spot)\n\
+             - `low | bake_normal(_high, size=1024, cage=)` — bake a detailed mesh's (or part's) surface onto the low-poly part as a tangent-space normal map (glTF/OpenGL, +Y up), in the same tangents the GLB carries; unwraps first if the part has no UVs. Keep the high mesh as a `_temporary` so it is not exported\n\
+             - `lods(\"rock\", [0.5, 0.25])` — after the part is finished: it becomes rock_LOD0 plus decimated rock_LOD1, rock_LOD2 inside group \"rock\" (the names Unity and Unreal use for LOD groups); UVs and lightmap UVs carry over so baked maps still fit\n\
+             - `collider(\"crate\", \"box\"|\"sphere\"|\"convex\"|\"mesh\", naming=\"unity\"|\"godot\"|\"unreal\", max_verts=64, ratio=0.25)` — adds a simple collision part named crate_collider_box (unity), crate-colonly / -convcolonly (Godot import suffixes) or UBX_/USP_/UCX_crate (Unreal). convex = hull capped at max_verts (Unity convex limit 255); mesh = decimated copy for static level geometry\n\
+             - `scatter(_pebble, on=\"ground\", faces=\"top\", count=60, seed=4, min_dist=0.5, align=0..1, spin=true, scale=(0.6,1.6), max_slope=25, sink=0.02, name=, group=)` — GPU-instanced copies spread over a part's surface, area-weighted and repeatable per seed\n\
+             - `examples/juegos/unity/Sculta3DClaudeSetup.cs` (Unity editor menu) turns the _LODn groups into LODGroup components and the _collider_* parts into hidden colliders"
+        ),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, game)")),
     }
 }
 
