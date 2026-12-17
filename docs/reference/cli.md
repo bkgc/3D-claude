@@ -67,7 +67,7 @@ The default `quad` shows front, right, top and isometric views. When a projected
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene>] [--gbnf]` (also accepts topic as a positional argument, e.g. `sculta spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene|game>] [--gbnf]` (also accepts topic as a positional argument, e.g. `sculta spec deform`).
 
 ## Exit codes
 

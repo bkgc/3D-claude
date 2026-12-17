@@ -1,0 +1,60 @@
+# Sala de mazmorra modular para un juego en tercera persona: muros, columnas y suelo con
+# texturas, UV de lightmap, AO horneado y colisiones; antorchas que titilan, barriles con
+# LODs y escombros repartidos por el suelo.
+# sculta eval --scene examples/juegos/mazmorra.sculta -o mazmorra.glb
+
+# Suelo de losas y muros de ladrillo. La pared sur tiene una puerta en arco.
+suelo  = box(8, 8, 0.2, z0=-0.2) | shader("stone_tiles", size=512, tile=1)
+muro_n = box(8.8, 0.4, 3, at=(0, 4.2, 1.5)) | shader("bricks", size=512, tile=1)
+muro_e = box(0.4, 8, 3, at=(4.2, 0, 1.5)) | shader("bricks", size=512, tile=1, seed=2)
+muro_o = box(0.4, 8, 3, at=(-4.2, 0, 1.5)) | shader("bricks", size=512, tile=1, seed=3)
+muro_s = box(8.8, 0.4, 3, at=(0, -4.2, 1.5))
+       | cut(box(1.6, 1, 1.6, at=(0, -4.2, 0.8))) | cut(cyl(0.8, 1, axis=y, segs=24, at=(0, -4.2, 1.6)))
+       | shader("bricks", size=512, tile=1, seed=4)
+
+# Columnas: una pieza que se repite en las cuatro esquinas de la sala.
+def columna(x, y) = cyl(0.3, 2.6, segs=16, at=(x, y, 1.5)) | add(box(0.8, 0.8, 0.2, at=(x, y, 0.1))) | add(box(0.8, 0.8, 0.2, at=(x, y, 2.9))) | shader("stone_tiles", size=256, tile=0.5)
+columna_1 = columna(-2.4, 2.4)
+columna_2 = columna(2.4, 2.4)
+columna_3 = columna(-2.4, -2.4)
+columna_4 = columna(2.4, -2.4)
+
+# Iluminación horneada: UV de lightmap y AO con lo que rodea a cada pieza.
+suelo  = suelo | lightmap_uv() | bake_ao(size=512, samples=48, with=["muro_n", "muro_s", "muro_e", "muro_o", "columna_1", "columna_2", "columna_3", "columna_4"])
+muro_n = muro_n | lightmap_uv() | bake_ao(size=256, samples=32, with=["suelo", "muro_e", "muro_o", "columna_1", "columna_2"])
+muro_s = muro_s | lightmap_uv() | bake_ao(size=256, samples=32, with=["suelo", "muro_e", "muro_o", "columna_3", "columna_4"])
+muro_e = muro_e | lightmap_uv() | bake_ao(size=256, samples=32, with=["suelo", "muro_n", "muro_s", "columna_2", "columna_4"])
+muro_o = muro_o | lightmap_uv() | bake_ao(size=256, samples=32, with=["suelo", "muro_n", "muro_s", "columna_1", "columna_3"])
+
+# Colisiones: cajas para muros y suelo (la del muro sur sigue la puerta), convexas para columnas.
+collider("suelo", "box")
+collider("muro_n", "box")
+collider("muro_e", "box")
+collider("muro_o", "box")
+collider("muro_s", "mesh", ratio=0.5)
+collider("columna_1", "convex", max_verts=24)
+collider("columna_2", "convex", max_verts=24)
+collider("columna_3", "convex", max_verts=24)
+collider("columna_4", "convex", max_verts=24)
+
+# Antorchas en los muros: soporte de hierro y una llama que titila.
+soportes = box(0.12, 0.3, 0.12, at=[(-3.9, 1.5, 1.9), (3.9, 1.5, 1.9), (-3.9, -1.5, 1.9), (3.9, -1.5, 1.9)]) | shader("rusty_metal", size=256)
+llama_1 = icosphere(0.12, 2) | scale(1, 1, 1.8) | move(-3.85, 1.5, 2.15) | mat("fuego", color=(1, 0.55, 0.15), emissive=(1, 0.45, 0.1)) | pivot("base")
+llama_2 = icosphere(0.12, 2) | scale(1, 1, 1.8) | move(3.85, 1.5, 2.15) | mat("fuego", color=(1, 0.55, 0.15), emissive=(1, 0.45, 0.1)) | pivot("base")
+llama_3 = icosphere(0.12, 2) | scale(1, 1, 1.8) | move(-3.85, -1.5, 2.15) | mat("fuego", color=(1, 0.55, 0.15), emissive=(1, 0.45, 0.1)) | pivot("base")
+llama_4 = icosphere(0.12, 2) | scale(1, 1, 1.8) | move(3.85, -1.5, 2.15) | mat("fuego", color=(1, 0.55, 0.15), emissive=(1, 0.45, 0.1)) | pivot("base")
+animate("llama_1", preset="pulse", duration=0.8, amount=0.2)
+animate("llama_2", preset="pulse", duration=0.9, amount=0.25)
+animate("llama_3", preset="pulse", duration=0.7, amount=0.2)
+animate("llama_4", preset="pulse", duration=1.0, amount=0.2)
+
+# Barril con aros de metal, LODs y colisión convexa.
+barril = revolve([(0, 0), (0.32, 0), (0.38, 0.25), (0.4, 0.45), (0.38, 0.65), (0.32, 0.9), (0, 0.9)], segs=20)
+       | move(-3.3, -0.4, 0) | mat("roble", color=(0.45, 0.28, 0.15), roughness=0.8)
+barril = barril | unwrap() | bake_ao(size=256, samples=32)
+collider("barril", "convex", max_verts=32)
+lods("barril", [0.5, 0.25])
+
+# Escombros por el suelo, lejos de las columnas.
+_escombro = icosphere(0.12, 1) | scale(1.3, 1, 0.8) | mat("escombro", color=(0.62, 0.58, 0.52), roughness=0.95)
+scatter(_escombro, on="suelo", faces="top", count=40, seed=11, min_dist=0.4, scale=(0.5, 1.8), sink=0.02)
