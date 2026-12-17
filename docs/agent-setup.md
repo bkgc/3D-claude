@@ -81,7 +81,7 @@ Prints `sculta <version>` and the `Sculta-Pipe` header.
 
 ## 4. Wire up the MCP server (if requested)
 
-Sculta's MCP server exposes **5 tools** (`eval`, `inspect`, `tx`, `export`, `shader`) in about 1,000 tokens.
+Sculta's MCP server exposes **6 tools** (`eval`, `inspect`, `tx`, `export`, `shader`, `sprites`) in about 1,000 tokens.
 
 > **3D-claude:** the `shader` tool (procedural materials, previews, Blender scripts) exists only in this fork. The npm package `sculta-3d` is upstream Sculta, so use **Path B** with a `sculta-mcp` built from this repository (`cargo build --release -p sculta-mcp`).
 
@@ -122,7 +122,7 @@ printf '%s\n%s\n' \
   | npx -y -p sculta-3d sculta-mcp
 ```
 
-Confirm the second JSON line lists all 5 tools: `eval`, `inspect`, `tx`, `export`, and `shader` (the npm package lists the first 4). Tell the person if their MCP client needs a reload/restart to pick up the new server.
+Confirm the second JSON line lists all 6 tools: `eval`, `inspect`, `tx`, `export`, `shader`, and `sprites` (the npm package lists the first 4). Tell the person if their MCP client needs a reload/restart to pick up the new server.
 
 ---
 

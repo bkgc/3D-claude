@@ -10,6 +10,7 @@ use std::process;
 
 mod camera;
 mod shader_cmd;
+mod sprites_cmd;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -43,6 +44,7 @@ fn command_usage(cmd: &str) -> Option<String> {
         "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|fbx|obj|stl)>".into(),
         "spec" => "[--dialect|-d pipe|compact] [--topic|-t TOPIC | TOPIC] [--gbnf]".into(),
         "shader" => shader_cmd::USAGE.into(),
+        "sprites" => sprites_cmd::USAGE.into(),
         "version" => return Some("sculta version | sculta --version | sculta -V".into()),
         _ => return None,
     };
@@ -52,7 +54,7 @@ fn command_usage(cmd: &str) -> Option<String> {
 fn print_help() {
     let general_gap = LintOptions::for_profile(LintProfile::General).grazing_ratio;
     let mechanical_gap = LintOptions::for_profile(LintProfile::Mechanical).grazing_ratio;
-    let usage = ["eval", "lint", "render", "draw", "inspect", "shader", "spec", "version"]
+    let usage = ["eval", "lint", "render", "draw", "inspect", "shader", "sprites", "spec", "version"]
         .iter()
         .filter_map(|cmd| command_usage(cmd))
         .collect::<Vec<_>>()
@@ -84,6 +86,7 @@ fn print_help() {
            sculta eval --scene --out scene.glb --render preview.png scene.sculta\n\
            sculta spec --topic deform     # also: curves, uv, remesh, scene\n\
            sculta shader rock --size 1024 --out tex/rock --preview rock.png\n\
+           sculta sprites --dirs 8 --frames 8 --size 128 --out sprites/caballero caballero.sculta\n\
          \n\
          EXIT CODES:\n\
            0  Success\n\
@@ -214,6 +217,10 @@ fn main() {
         }
         "shader" => {
             shader_cmd::run(&args);
+            return;
+        }
+        "sprites" => {
+            sprites_cmd::run(&args);
             return;
         }
         "inspect" => {
