@@ -23,6 +23,36 @@ sculta eval --scene examples/juegos/mazmorra.sculta -o mazmorra.glb
 
 ![Mazmorra](../docs/images/juegos/mazmorra.png)
 
+## Destrucción con físicas
+
+[examples/fisicas/](fisicas/) · Guía: [fisicas.md](../docs/how-to/fisicas.md)
+
+![Torre que explota](../docs/images/fisicas/torre.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `torre_destruible.sculta` | Torre de ladrillo partida en 24 trozos que explotan desde el golpe y desaparecen al final (clip `romper`). |
+| `cajas_caen.sculta` | Cajas, un barril y una caja frágil ya partida que caen sobre una mesa (clip `caer`). |
+
+```sh
+sculta eval --scene examples/fisicas/torre_destruible.sculta -o torre.glb
+```
+
+## Efectos en hojas de sprites
+
+[examples/vfx/](vfx/) · Guía: [efectos-vfx.md](../docs/how-to/efectos-vfx.md)
+
+![Efectos animados](../docs/images/vfx/efectos.gif)
+
+| Archivo | Qué es |
+|---|---|
+| `hacer_efectos.sh` | Las ocho hojas de la guía y dos variantes de color con `sculta vfx`. |
+| `unity/Sculta3DClaudeVfx.cs` | Menú de Unity que arma material y Particle System desde la hoja y su `.json`. |
+
+```sh
+sculta vfx magia --color "#3ddc84" -o fx/magia_verde
+```
+
 ## Modelos 3D a sprites
 
 [examples/sprites/](sprites/) · Guía: [sprites-3d.md](../docs/how-to/sprites-3d.md)
