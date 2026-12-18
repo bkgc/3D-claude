@@ -344,6 +344,25 @@ simulate(["caja_1", "barril"], mode="drop", colliders=["mesa"], clip="caer")
 Guía: [docs/how-to/fisicas.md](docs/how-to/fisicas.md).
 Ejemplos: [examples/fisicas/](examples/fisicas/) (torre destruible y cajas que caen).
 
+### Efectos en hojas de sprites
+
+`sculta vfx` dibuja explosiones, humo, fuego, impactos, magia, polvo, cortes y rayos como hojas
+de sprites con transparencia, listas para las partículas de Unity, Godot o Unreal. Cada hoja
+trae un `.json` con columnas, filas, fps, bucle y modo de mezcla.
+
+```bash
+sculta vfx explosion --frames 16 --size 128 -o fx/explosion
+sculta vfx fuego --color "#3fa9ff" -o fx/fuego_azul        # fuego mágico azul
+sculta vfx --list
+```
+
+![Explosión, fuego, magia, rayo, humo, impacto, polvo y corte](docs/images/vfx/efectos.gif)
+
+En Unity, el script [examples/vfx/unity/Sculta3DClaudeVfx.cs](examples/vfx/unity/Sculta3DClaudeVfx.cs)
+crea el material y el sistema de partículas desde la hoja con un clic.
+
+Guía: [docs/how-to/efectos-vfx.md](docs/how-to/efectos-vfx.md).
+
 Todos los ejemplos, con imágenes y comandos: [examples/README.md](examples/README.md).
 
 ### Desde Claude
