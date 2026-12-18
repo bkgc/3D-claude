@@ -670,6 +670,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "rig" | "rig_clips" | "rig_clip" | "rig_attach" | "rig_paint" => 2,
         "rig_shape" => 3,
         "rig_info" | "rig_character" => 1,
+        "cloth" | "tela" => 2,
         "smooth" => 3,
         "flat" => 1,
         "between" => 2,
@@ -817,6 +818,8 @@ const CALL_NAMES: &[&str] = &[
     "rig_paint",
     "rig_shape",
     "rig_info",
+    "cloth",
+    "tela",
     "inst",
     "instance",
     "lods",
@@ -1026,6 +1029,11 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "rig_paint" => &["name", "mesh", "color", "texture", "metallic", "roughness", "hide", "remove"],
         "rig_shape" => &["name", "bone", "scale"],
         "rig_info" => &["name"],
+        "cloth" | "tela" => &[
+            "name", "kind", "on", "rig", "bone", "at", "turn", "width", "height", "length", "radius", "cols", "rows",
+            "detail", "color", "stripes", "texture", "wind", "gust", "stiffness", "damping", "duration", "clip",
+            "offset", "end", "collide", "run_wind", "clips",
+        ],
         "inst" | "instance" => &[
             "part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent",
             "name",
@@ -1493,6 +1501,150 @@ impl<'a> Parser<'a> {
 
     /// `rig(...)`, `rig_clips(...)`, `rig_clip(...)`, `rig_attach(...)`, `rig_paint(...)`,
     /// `rig_shape(...)`, `rig_info(...)` and `rig_character(...)`: skinned characters.
+    /// Points of the scene parts riding a character's bones (world, model units), so cloth
+    /// collides with the body that `rig_character` builds out of parts.
+    fn cloth_body(&self, r: &sculta_core::rig::Rig) -> Vec<(usize, Vec3)> {
+        let mut out = Vec::new();
+        for a in &r.attachments {
+            if let Ok(m) = self.scene.get_part(&a.part) {
+                let step = (m.verts.len() / 600).max(1);
+                out.extend(m.verts.iter().step_by(step).map(|v| (a.bone, *v)));
+            }
+        }
+        out
+    }
+
+    /// Simulate a character's cloth again after its clips, shape or parts changed.
+    fn refresh_cloths(&self, r: &mut sculta_core::rig::Rig, ctx: &str) -> Result<(), String> {
+        if r.cloths.is_empty() {
+            return Ok(());
+        }
+        let body = self.cloth_body(r);
+        sculta_core::cloth::refresh(r, &body, self.scene.unit.meters_per_unit()).map_err(|e| format!("{ctx}: cloth: {e}"))
+    }
+
+    /// `cloth("capa", "cape", on="hero")` or `cloth("bandera", "flag", at=[0,0,4])`.
+    fn eval_cloth(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::cloth::{self, ClothKind, ClothSpec};
+        use sculta_core::rig::RigImage;
+        let name = pos
+            .first()
+            .or_else(|| kw.get("name"))
+            .ok_or(format!("{ctx}: missing cloth name, e.g. cloth(\"capa\", \"cape\", on=\"hero\")"))?
+            .as_str(ctx)?
+            .trim()
+            .to_string();
+        let kinds = || ClothKind::ALL.iter().map(|k| format!("{}/{}", k.name(), k.spanish())).collect::<Vec<_>>().join(", ");
+        let kind_s = kw
+            .get("kind")
+            .or_else(|| pos.get(1))
+            .ok_or(format!("{ctx}: give the kind of cloth ({})", kinds()))?
+            .as_str(ctx)?;
+        let kind = ClothKind::parse(kind_s).ok_or(format!("{ctx}: unknown cloth kind '{kind_s}' (kinds: {})", kinds()))?;
+        let mpu = self.scene.unit.meters_per_unit();
+        let num = |k: &str| kw.get(k).map(|v| v.as_num(ctx)).transpose();
+        let count = |k: &str| -> Result<Option<usize>, String> {
+            match num(k)? {
+                Some(x) if x.is_finite() && x >= 0.0 && x.fract() == 0.0 => Ok(Some(x as usize)),
+                Some(_) => Err(format!("{ctx}: {k}= must be a whole number")),
+                None => Ok(None),
+            }
+        };
+        let mut s = ClothSpec::new(&name, kind);
+        s.width = num("width")?;
+        s.height = num("height")?.or(num("length")?);
+        if let Some(r) = num("radius")? {
+            s.radius = r;
+        }
+        s.cols = count("cols")?;
+        s.rows = count("rows")?;
+        if let Some(d) = count("detail")? {
+            s.detail = d;
+        }
+        s.color = kw.get("color").map(|v| v.as_color3(ctx)).transpose()?;
+        if let Some(v) = kw.get("stripes") {
+            let Val::List(items) = v else { return Err(format!("{ctx}: stripes= is a list of colours, top to bottom")) };
+            s.stripes = items.iter().map(|c| c.as_color3(ctx)).collect::<Result<_, _>>()?;
+            if s.stripes.is_empty() || s.stripes.len() > 16 {
+                return Err(format!("{ctx}: stripes= takes 1 to 16 colours"));
+            }
+        }
+        if let Some(v) = kw.get("texture") {
+            let f = v.as_str(ctx)?;
+            let bytes = self.scene.read_binary_asset(f).map_err(|e| format!("{ctx}: {e}"))?;
+            let mime = if bytes.starts_with(b"\x89PNG") {
+                "image/png"
+            } else if bytes.starts_with(&[0xFF, 0xD8]) {
+                "image/jpeg"
+            } else {
+                return Err(format!("{ctx}: texture '{f}' must be a PNG or JPEG image"));
+            };
+            s.texture = Some(RigImage { mime: mime.into(), bytes: std::sync::Arc::new(bytes) });
+        }
+        s.wind = kw.get("wind").map(|v| v.as_vec3(ctx)).transpose()?;
+        for (k, slot) in [("gust", &mut s.gust), ("stiffness", &mut s.stiffness), ("damping", &mut s.damping), ("duration", &mut s.duration)] {
+            if let Some(x) = num(k)? {
+                *slot = x;
+            }
+        }
+        s.clip = kw.get("clip").map(|v| v.as_str(ctx).map(|x| x.trim().to_string())).transpose()?;
+        s.bone = kw.get("bone").map(|v| v.as_str(ctx).map(|x| x.trim().to_string())).transpose()?;
+        if let Some(v) = kw.get("offset") {
+            s.offset = v.as_vec3(ctx)?;
+        }
+        s.end = kw.get("end").map(|v| v.as_vec3(ctx)).transpose()?;
+        if let Some(v) = kw.get("collide") {
+            s.collide = v.as_bool(ctx)?;
+        }
+        if let Some(v) = kw.get("run_wind") {
+            s.run_wind = v.as_bool(ctx)?;
+        }
+        if let Some(v) = kw.get("clips") {
+            s.clips = Some(match v {
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+                other => vec![other.as_str(ctx)?.to_string()],
+            });
+        }
+        let on = kw.get("on").or_else(|| kw.get("rig")).map(|v| v.as_str(ctx).map(|x| x.trim().to_string())).transpose()?;
+        match on {
+            Some(rig_name) => {
+                for k in ["at", "turn", "duration"] {
+                    if kw.contains_key(k) && !(k == "duration" && self.scene.rig(&rig_name).is_some_and(|r| r.clips.is_empty())) {
+                        return Err(format!("{ctx}: {k}= is for a cloth that stands alone; on a character it follows the character's clips"));
+                    }
+                }
+                let Some(r) = self.scene.rig(&rig_name) else {
+                    let is_group_character = self.scene.group_paths().contains(&rig_name);
+                    return Err(if is_group_character {
+                        format!("{ctx}: '{rig_name}' is a character() made of groups; cloth rides skinned characters, so make it with rig_character(\"{rig_name}\") or rig(\"{rig_name}\")")
+                    } else {
+                        format!("{ctx}: no character '{rig_name}' yet; make it with rig_character(\"{rig_name}\") or rig(\"{rig_name}\") first")
+                    });
+                };
+                let mut r = r.clone();
+                let body = self.cloth_body(&r);
+                let note = cloth::attach(&mut r, s, &body, mpu).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(note);
+            }
+            None => {
+                if kw.contains_key("bone") || kw.contains_key("clips") {
+                    return Err(format!("{ctx}: bone= and clips= go with on=\"<character>\""));
+                }
+                if self.scene.rig(&name).is_some_and(|r| r.cloths.iter().all(|c| c.name != name)) {
+                    return Err(format!("{ctx}: '{name}' already names a character; give the cloth another name"));
+                }
+                let at = kw.get("at").map(|v| v.as_vec3(ctx)).transpose()?.unwrap_or(Vec3::ZERO);
+                let turn = num("turn")?.unwrap_or(0.0);
+                let r = cloth::standalone(s, at, turn, mpu).map_err(|e| format!("{ctx}: {e}"))?;
+                let n = r.bones.len() - 1;
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(format!("cloth '{name}': {} with {n} particles (bones), clip '{}'", kind.name(), self.scene.rig(&name).map(|r| r.clips[0].name.clone()).unwrap_or_default()));
+            }
+        }
+        Ok(Val::Bool(true))
+    }
+
     fn eval_rig_call(
         &mut self,
         fname: &str,
@@ -1617,6 +1769,7 @@ impl<'a> Parser<'a> {
                 let mut r = get_rig(self.scene)?;
                 let bytes = self.scene.read_binary_asset(&f).map_err(|e| format!("{ctx}: {e}"))?;
                 let added = r.add_clips_from_glb(&bytes, only.as_deref()).map_err(|e| format!("{ctx}: '{f}': {e}"))?;
+                self.refresh_cloths(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 self.scene.push_note(format!("rig '{name}': added clips {}", added.join(", ")));
                 Ok(Val::Num(added.len() as f64))
@@ -1641,7 +1794,8 @@ impl<'a> Parser<'a> {
                     for p in &list {
                         made.push(r.add_preset(p, clip.as_deref(), mpu).map_err(|e| format!("{ctx}: {e}"))?);
                     }
-                    self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                    self.refresh_cloths(&mut r, ctx)?;
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                     self.scene.push_note(format!("rig '{name}': clips {}", made.join(", ")));
                     return Ok(Val::Num(made.len() as f64));
                 }
@@ -1691,6 +1845,7 @@ impl<'a> Parser<'a> {
                     };
                     r.key_clip(&clip, base, BoneKeys { bone, times, rot, mv, ease }, mpu).map_err(|e| format!("{ctx}: {e}"))?;
                 }
+                self.refresh_cloths(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Bool(true))
             }
@@ -1713,6 +1868,7 @@ impl<'a> Parser<'a> {
                     r.attachments.retain(|a| &a.part != p);
                     r.attachments.push(rig::Attachment { part: p.clone(), bone });
                 }
+                self.refresh_cloths(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Num(parts.len() as f64))
             }
@@ -1728,6 +1884,7 @@ impl<'a> Parser<'a> {
                     let roughness = kw.get("roughness").map(|v| v.as_num(ctx).map(|x| x as f32)).transpose()?;
                     r.paint(&mesh, color, texture, metallic, roughness).map_err(|e| format!("{ctx}: {e}"))?
                 };
+                self.refresh_cloths(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Num(n as f64))
             }
@@ -1743,6 +1900,7 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: '{name}' has no meshes of its own to reshape; scale the parts on its bones instead"));
                 }
                 r.shape_meshes(bone, scale);
+                self.refresh_cloths(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Bool(true))
             }
@@ -3273,6 +3431,7 @@ impl<'a> Parser<'a> {
             "rig" | "rig_character" | "rig_clips" | "rig_clip" | "rig_attach" | "rig_paint" | "rig_shape" | "rig_info" => {
                 return self.eval_rig_call(name, &pos, &kw, &ctx)
             }
+            "cloth" | "tela" => return self.eval_cloth(&pos, &kw, &ctx),
             "group" => {
                 let path = pos
                     .first()

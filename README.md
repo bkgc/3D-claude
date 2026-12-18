@@ -405,6 +405,24 @@ animate("onda", times=[0.1, 0.45], scale=[(0.1, 0.1, 1), (1.3, 1.3, 1)], clip="a
 Guía: [docs/how-to/mallas-efectos.md](docs/how-to/mallas-efectos.md).
 Ejemplos: [examples/efectos/](examples/efectos/) (catálogo, espadazo y hechizos).
 
+### Telas y cuerdas: banderas, capas y puentes
+
+Banderas, estandartes, capas y cuerdas que se mueven con el viento y con el personaje. La tela se
+simula una vez y queda guardada en huesos, así que el motor solo reproduce una animación, también
+en móvil. Una capa se simula en cada clip del personaje y choca con su cuerpo.
+
+```text
+cloth("bandera", "bandera", at=(0.05, 0, 3.95), stripes=[(0.85, 0.1, 0.12), (0.95, 0.8, 0.1), (0.1, 0.5, 0.22)])
+cloth("capa", "capa", on="heroe", color=(0.6, 0.08, 0.12))
+```
+
+![Bandera, estandarte y cuerda](docs/images/telas/bandera.gif)
+
+![Capa sobre un personaje](docs/images/telas/capa.gif)
+
+Guía: [docs/how-to/telas-y-cuerdas.md](docs/how-to/telas-y-cuerdas.md).
+Ejemplos: [examples/telas/](examples/telas/) (bandera, estandarte, puente de cuerda y capa).
+
 Todos los ejemplos, con imágenes y comandos: [examples/README.md](examples/README.md).
 
 ### Desde Claude
