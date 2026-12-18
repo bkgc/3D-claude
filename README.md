@@ -325,6 +325,25 @@ Guía: [docs/how-to/juegos.md](docs/how-to/juegos.md).
 Ejemplos: [examples/juegos/](examples/juegos/) (claro del bosque para Unity, mazmorra, nivel de
 plataformas para Godot y props para Unreal).
 
+### Mallas de efectos y disolución
+
+Tajos de espada, ondas, rayos, auras, escudos, tornados y portales como mallas delgadas con UV para
+mover texturas, bordes que se desvanecen y un material que brilla. Con shaders de efectos y de
+disolución para Unity (URP) y Godot 4.
+
+```text
+tajo = effect("slash", radius=1.3, arc=200, color="#bfe9ff", strength=3, at=(0, 0, 1.1))
+onda = efecto("onda", radius=1.4, at=(0, -0.9, 0.02))
+animate("onda", times=[0.1, 0.45], scale=[(0.1, 0.1, 1), (1.3, 1.3, 1)], clip="ataque")
+```
+
+![Las 8 mallas de efectos](docs/images/efectos/mallas.gif)
+
+![Personaje que se disuelve](docs/images/efectos/disolucion.gif)
+
+Guía: [docs/how-to/mallas-efectos.md](docs/how-to/mallas-efectos.md).
+Ejemplos: [examples/efectos/](examples/efectos/) (catálogo, espadazo y hechizos).
+
 Todos los ejemplos, con imágenes y comandos: [examples/README.md](examples/README.md).
 
 ### Desde Claude

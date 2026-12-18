@@ -20,6 +20,7 @@ pub mod bvh4;
 mod cdt;
 pub mod curves;
 pub mod deform;
+pub mod effects;
 pub mod export;
 pub mod export_opts;
 pub mod fbx;

@@ -23,6 +23,28 @@ sculta eval --scene examples/juegos/mazmorra.sculta -o mazmorra.glb
 
 ![Mazmorra](../docs/images/juegos/mazmorra.png)
 
+## Mallas de efectos y disolución
+
+[examples/efectos/](efectos/) · Guía: [mallas-efectos.md](../docs/how-to/mallas-efectos.md)
+
+![Las 8 mallas de efectos](../docs/images/efectos/mallas.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `catalogo.sculta` | Las 8 formas (tajo, onda, rayo, cono, aura, escudo, tornado, portal), cada una animada. |
+| `espadazo.sculta` | Ataque de espada: dos tajos, una onda en el suelo y un destello. |
+| `hechizos.sculta` | Escudo, curación con aura y portal con su borde. |
+
+```sh
+sculta eval --scene examples/efectos/espadazo.sculta -o espadazo.glb
+```
+
+`unity/` tiene los shaders `3D-claude/Efecto` y `3D-claude/Disolucion` (URP), el componente
+`Sculta3DClaudeDisolver` y un menú que les pone los shaders a los modelos; `godot/` tiene los dos
+shaders para Godot 4.
+
+![Disolución](../docs/images/efectos/disolucion.gif)
+
 ## Materiales y shaders procedurales
 
 [examples/shaders/](shaders/) · 24 presets (madera, mármol, ladrillos, oro, lava, vidrio...) que se
