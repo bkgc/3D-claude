@@ -23,6 +23,21 @@ sculta eval --scene examples/juegos/mazmorra.sculta -o mazmorra.glb
 
 ![Mazmorra](../docs/images/juegos/mazmorra.png)
 
+## Destrucción con físicas
+
+[examples/fisicas/](fisicas/) · Guía: [fisicas.md](../docs/how-to/fisicas.md)
+
+![Torre que explota](../docs/images/fisicas/torre.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `torre_destruible.sculta` | Torre de ladrillo partida en 24 trozos que explotan desde el golpe y desaparecen al final (clip `romper`). |
+| `cajas_caen.sculta` | Cajas, un barril y una caja frágil ya partida que caen sobre una mesa (clip `caer`). |
+
+```sh
+sculta eval --scene examples/fisicas/torre_destruible.sculta -o torre.glb
+```
+
 ## Materiales y shaders procedurales
 
 [examples/shaders/](shaders/) · 24 presets (madera, mármol, ladrillos, oro, lava, vidrio...) que se
