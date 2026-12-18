@@ -325,6 +325,67 @@ Guía: [docs/how-to/juegos.md](docs/how-to/juegos.md).
 Ejemplos: [examples/juegos/](examples/juegos/) (claro del bosque para Unity, mazmorra, nivel de
 plataformas para Godot y props para Unreal).
 
+### Destrucción con físicas
+
+`fracture()` parte una pieza en trozos y `simulate()` calcula cómo caen, rebotan y chocan, y lo
+guarda como un clip de animación del `.glb`. El juego solo reproduce el clip, sin calcular
+físicas, así que sirve igual en móvil y en PC.
+
+```text
+fracture("torre", pieces=24, seed=7, impact=(0.7, 0, 1.6), inside=(0.82, 0.74, 0.62))
+simulate("torre", mode="explode", center=(1.1, 0, 1.5), force=6, clip="romper", shrink=0.5)
+simulate(["caja_1", "barril"], mode="drop", colliders=["mesa"], clip="caer")
+```
+
+![Torre que explota en trozos](docs/images/fisicas/torre.gif)
+
+![Cajas que caen sobre una mesa](docs/images/fisicas/cajas.gif)
+
+Guía: [docs/how-to/fisicas.md](docs/how-to/fisicas.md).
+Ejemplos: [examples/fisicas/](examples/fisicas/) (torre destruible y cajas que caen).
+
+### Efectos en hojas de sprites
+
+`sculta vfx` dibuja explosiones, humo, fuego, impactos, magia, polvo, cortes y rayos como hojas
+de sprites con transparencia, listas para las partículas de Unity, Godot o Unreal. Cada hoja
+trae un `.json` con columnas, filas, fps, bucle y modo de mezcla.
+
+```bash
+sculta vfx explosion --frames 16 --size 128 -o fx/explosion
+sculta vfx fuego --color "#3fa9ff" -o fx/fuego_azul        # fuego mágico azul
+sculta vfx --list
+```
+
+![Explosión, fuego, magia, rayo, humo, impacto, polvo y corte](docs/images/vfx/efectos.gif)
+
+En Unity, el script [examples/vfx/unity/Sculta3DClaudeVfx.cs](examples/vfx/unity/Sculta3DClaudeVfx.cs)
+crea el material y el sistema de partículas desde la hoja con un clic.
+
+Guía: [docs/how-to/efectos-vfx.md](docs/how-to/efectos-vfx.md).
+
+### Modelos 3D a sprites
+
+`sculta sprites` dibuja un personaje u objeto 3D con su animación desde 1 a 16 direcciones, en
+una sola hoja para juegos 2D o isométricos. La cámara es la misma en todos los cuadros, así que el
+sprite no cambia de tamaño y los pies caen en el mismo píxel. Sirve con escenas `.sculta` y con
+cualquier `.glb` con esqueleto.
+
+```bash
+sculta sprites --clip walk --dirs 8 --frames 8 --size 128 -o sprites/caballero examples/characters/caballero.sculta
+sculta sprites --pixel --size 48 --colors 16 --outline "#1b1726" -o sprites/mago examples/characters/mago.sculta
+sculta sprites --list-clips personaje.glb
+```
+
+![Caballero caminando en 8 direcciones](docs/images/sprites/caballero_8_direcciones.gif)
+
+![El mismo cuadro en estilo suave, toon y pixel art](docs/images/sprites/estilos.png)
+
+El `.json` de cada hoja trae columnas, filas, fps, el nombre de cada dirección y el pivote. En
+Unity, [examples/sprites/unity/Sculta3DClaudeSprites.cs](examples/sprites/unity/Sculta3DClaudeSprites.cs)
+corta la hoja y crea un clip por dirección con su Animator.
+
+Guía: [docs/how-to/sprites-3d.md](docs/how-to/sprites-3d.md).
+
 ### Mallas de efectos y disolución
 
 Tajos de espada, ondas, rayos, auras, escudos, tornados y portales como mallas delgadas con UV para

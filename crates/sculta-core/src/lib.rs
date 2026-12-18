@@ -35,6 +35,7 @@ pub mod invariants;
 pub mod math;
 pub mod mesh;
 pub mod modifiers;
+pub mod physics;
 pub mod ops;
 pub mod png;
 pub mod primitives;
@@ -50,6 +51,8 @@ pub mod step_brep;
 pub mod units;
 pub mod uv;
 pub mod uv_policy;
+pub mod vfx;
+pub mod sprites;
 
 pub use analytic::{AnalyticSurface, SurfaceRef, MIN_ANALYTIC_CURVED_SEGS};
 pub use export_opts::{ExportSettings, GlbOptions};
