@@ -1,0 +1,20 @@
+# Las ocho mallas de efectos en fila, cada una con su animación. Cada pieza sale con UV para
+# desplazar texturas, alfa en los vértices que apaga sus bordes y un material emisivo de dos caras.
+# En Unity o Godot, ponles los shaders de examples/efectos/unity o examples/efectos/godot.
+# sculta eval --scene examples/efectos/catalogo.sculta -o efectos.glb
+
+tajo    = effect("slash", radius=1.1, arc=170, color="#8fd8ff", at=(-7, 0, 1))
+onda    = effect("ring", radius=1.1, width=0.35, color="#ffd27a", at=(-5, 0, 0.02))
+rayo    = effect("beam", radius=0.25, height=3, color="#ff5ad1", at=(-3, 0, 0))
+cono    = effect("cone", radius=0.8, height=1.8, color="#ff8a3d", at=(-1, 0, 0))
+aura    = effect("aura", radius=0.6, height=2, color="#7dff9a", at=(1, 0, 0))
+escudo  = effect("dome", radius=1, color="#6fb6ff", strength=1.5, at=(3, 0, 0))
+tornado = effect("tornado", radius=0.9, height=2.6, twist=1.5, color="#c9e6ff", at=(5, 0, 0))
+portal  = effect("portal", radius=0.9, color="#b07dff", at=(7, 0, 0))
+
+# El tajo barre de derecha a izquierda; la onda crece; el tornado y el portal giran.
+animate("tajo", times=[0, 0.25], rot=[(0, 0, 60), (0, 0, -60)], interp="ease", clip="efectos")
+animate("onda", times=[0, 0.6], scale=[(0.2, 0.2, 1), (1.4, 1.4, 1)], clip="efectos")
+animate("aura", preset="pulse", amount=0.08, duration=0.8, clip="efectos")
+animate("tornado", preset="spin", axis=z, duration=0.6, clip="efectos")
+animate("portal", preset="spin", axis=y, duration=4, clip="efectos")

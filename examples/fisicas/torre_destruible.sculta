@@ -1,0 +1,21 @@
+# Torre de piedra que explota al recibir un golpe: se parte en trozos con fracture() y
+# simulate() hornea la caída de cada trozo en el clip "romper". En Unity, Godot o Unreal solo
+# se reproduce la animación; el juego no calcula físicas.
+# sculta eval --scene examples/fisicas/torre_destruible.sculta -o torre.glb
+
+suelo = box(10, 10, 0.2, z0=-0.2) | mat("pasto", color=(0.36, 0.52, 0.3), roughness=0.9)
+
+# La torre: cuerpo de ladrillo con almenas, todo en una sola pieza cerrada.
+torre = box(1.4, 1.4, 2.6, z0=0)
+      | add(box(1.7, 1.7, 0.3, z0=2.6))
+      | cut(box(0.45, 2, 0.35, at=(0, 0, 2.85)))
+      | cut(box(2, 0.45, 0.35, at=(0, 0, 2.85)))
+      | shader("bricks", size=256, tile=1)
+
+# El golpe llega por el lado derecho, a media altura: ahí salen los trozos más pequeños.
+fracture("torre", pieces=24, seed=7, impact=(0.7, 0, 1.6), inside=(0.82, 0.74, 0.62))
+
+# Los trozos salen disparados desde el punto del golpe, rebotan en el suelo y desaparecen
+# en el último medio segundo (shrink), como los escombros de un juego.
+simulate("torre", mode="explode", center=(1.1, 0, 1.5), force=6, duration=3, clip="romper",
+         colliders=["suelo"], ground=0, bounce=0.3, shrink=0.5, seed=3)
