@@ -217,6 +217,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "rig_paint" => Some("rig_paint(\"hero\", mesh=\"all\", color=(r,g,b), texture=true|false, metallic=, roughness=, hide=false)"),
         "rig_shape" => Some("rig_shape(\"hero\", \"head\", 1.5)"),
         "rig_info" => Some("rig_info(\"hero\")"),
+        "jiggle" | "rebote" => Some("jiggle(\"hero\", \"sombrero\", parts=[\"hat\"], bone=, pivot=\"auto\"|\"top\"|(x,y,z), bones=[...], stiffness=0.5, damping=0.3, amount=1, max_angle=50, clips=[...])"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
         "lightmap_uv" => Some("lightmap_uv(angle=66, margin=0.02)"),
         "bake_ao" => Some("bake_ao(size=512, samples=64, distance=, with=[\"part\", mesh, ...], uv=0|1)"),
@@ -290,6 +291,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `lods(\"rock\", [0.5, 0.25])` — after the part is finished: it becomes rock_LOD0 plus decimated rock_LOD1, rock_LOD2 inside group \"rock\" (the names Unity and Unreal use for LOD groups); UVs and lightmap UVs carry over so baked maps still fit\n\
              - `collider(\"crate\", \"box\"|\"sphere\"|\"convex\"|\"mesh\", naming=\"unity\"|\"godot\"|\"unreal\", max_verts=64, ratio=0.25)` — adds a simple collision part named crate_collider_box (unity), crate-colonly / -convcolonly (Godot import suffixes) or UBX_/USP_/UCX_crate (Unreal). convex = hull capped at max_verts (Unity convex limit 255); mesh = decimated copy for static level geometry\n\
              - `scatter(_pebble, on=\"ground\", faces=\"top\", count=60, seed=4, min_dist=0.5, align=0..1, spin=true, scale=(0.6,1.6), max_slope=25, sink=0.02, name=, group=)` — GPU-instanced copies spread over a part's surface, area-weighted and repeatable per seed\n\
+             - `jiggle(\"hero\", \"sombrero\", parts=[\"hat\"], pivot=\"auto\"|\"top\"|\"bottom\"|\"center\"|(x,y,z), stiffness=0.5, damping=0.3, amount=1, max_angle=50, clips=[...])` or `jiggle(\"dragon\", \"cola\", bones=[\"tail1\", \"tail2\"])` (Spanish `rebote`) — spring bones for hats, hair, crests, ears and tails: they lag behind the bone they hang from, overshoot and settle. parts= gives the parts (\"hat\" finds rig_character's \"hero_hat\") a new bone at the pivot, a child of the bone they ride (or bone=); bones= springs existing bones on top of their keys, root to tip. Simulated once per clip and baked into rotation keys (loops close), again whenever clips or parts change; stiffness 0 floppy to 1 tight, damping 0 keeps swinging to 1 settles at once\n\
              - `examples/juegos/unity/Sculta3DClaudeSetup.cs` (Unity editor menu) turns the _LODn groups into LODGroup components and the _collider_* parts into hidden colliders"
         ),
         other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, game)")),

@@ -66,6 +66,21 @@ cd examples/kaykit_personajes
 sculta eval --no-strict --scene maniqui.sculta -o maniqui.glb
 ```
 
+## Rebote en personajes
+
+[examples/rebote/](rebote/) · Guía: [rebote-en-personajes.md](../docs/how-to/rebote-en-personajes.md)
+
+![Sombrero, pelo y cresta con rebote](../docs/images/rebote/rebote.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `rebote.sculta` | Mago con sombrero, melena que gira desde arriba y guardia con cresta, en quieto, golpe y bailar. |
+
+```sh
+cd examples/rebote
+sculta eval --no-strict --scene rebote.sculta -o rebote.glb
+```
+
 ## Modelos FBX y paletas de color
 
 [examples/kaykit/](kaykit/) · Muebles de KayKit cargados desde FBX: variantes de color con otra
