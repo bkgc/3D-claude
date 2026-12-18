@@ -661,6 +661,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "sweep" => 2,
         "text3d" | "text" => 3,
         "gear" => 5,
+        "effect" | "efecto" => 2,
         "load_scene" | "load_solid" => 2,
         "load" | "import" => 2,
         "pivot" | "group" => 2,
@@ -785,6 +786,8 @@ const CALL_NAMES: &[&str] = &[
     "text3d",
     "text",
     "gear",
+    "effect",
+    "efecto",
     "load",
     "import",
     "load_scene",
@@ -1057,6 +1060,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
         "text3d" | "text" => &["text", "size", "h", "height", "depth", "d", "t", "rot", "rotate", "at", "center", "z0"],
         "gear" => &["teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "rot", "rotate", "at", "center", "z0"],
+        "effect" | "efecto" => &[
+            "shape", "kind", "radius", "r", "height", "h", "width", "w", "arc", "twist", "segments", "segs", "color",
+            "strength", "glow", "fade", "alpha", "rot", "rotate", "at", "center", "z0",
+        ],
         "load_scene" => &["path", "yup", "frames"],
         "load_solid" => &["path", "yup"],
         "load" | "import" => &["path", "file", "yup", "rot", "rotate", "at", "center", "z0"],
@@ -3845,6 +3852,48 @@ impl<'a> Parser<'a> {
                 sculta_core::primitives::make_text_3d(txt, h, d, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
+            "effect" | "efecto" => {
+                use sculta_core::effects::{effect_mesh, EffectParams, EffectShape};
+                let shape_name = kw
+                    .get("shape")
+                    .or_else(|| kw.get("kind"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: name the shape, e.g. effect(\"slash\", radius=1.2)"))?
+                    .as_str(&ctx)?;
+                let shape = EffectShape::parse(shape_name).ok_or_else(|| {
+                    let all: Vec<String> = EffectShape::ALL.iter().map(|s| format!("{} ({})", s.name(), s.spanish())).collect();
+                    format!("{ctx}: unknown effect shape '{shape_name}'; use one of {}", all.join(", "))
+                })?;
+                let mut p = EffectParams { shape, ..EffectParams::default() };
+                p.radius = get_num_any(1, &["radius", "r"], Some(1.0))?;
+                let opt = |keys: &[&str]| -> Result<Option<f64>, String> {
+                    keys.iter().find_map(|k| kw.get(*k)).map(|v| v.as_num(&ctx)).transpose()
+                };
+                p.height = opt(&["height", "h"])?;
+                p.width = opt(&["width", "w"])?;
+                if let Some(v) = opt(&["arc"])? {
+                    p.arc = v;
+                }
+                if let Some(v) = opt(&["twist"])? {
+                    p.twist = v;
+                }
+                if let Some(v) = opt(&["segments", "segs"])? {
+                    p.segments = Some(whole_count(v, &ctx)?);
+                }
+                if let Some(v) = kw.get("color") {
+                    p.color = v.as_color3(&ctx)?;
+                }
+                if let Some(v) = opt(&["strength", "glow"])? {
+                    p.strength = v as f32;
+                }
+                if let Some(v) = opt(&["fade"])? {
+                    p.fade = v;
+                }
+                if let Some(v) = opt(&["alpha"])? {
+                    p.alpha = v as f32;
+                }
+                effect_mesh(&p, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
             "gear" => {
                 let teeth = whole_count_named(
                     get_num_any(0, &["teeth", "z", "n"], None)?,
@@ -3995,6 +4044,18 @@ impl<'a> Parser<'a> {
                     mesh.translate(Vec3::new(0.0, 0.0, z0 - bb.min.z));
                 }
             }
+        }
+        if matches!(name, "effect" | "efecto") && mesh.pivot.is_none() {
+            // An effect turns and grows about its own origin (the centre of the slash or ring, the
+            // foot of the beam), so animate() and engines spin it in place.
+            let mut o = match kw.get("at").or_else(|| kw.get("center")) {
+                Some(v) => v.as_vec3_list(&ctx)?.first().copied().unwrap_or(Vec3::ZERO),
+                None => Vec3::ZERO,
+            };
+            if let Some(z0v) = kw.get("z0") {
+                o.z = z0v.as_num(&ctx)?;
+            }
+            mesh.pivot = Some(sculta_core::Pivot::Point([o.x, o.y, o.z]));
         }
         Ok(Val::Mesh(Arc::new(mesh)))
     }
