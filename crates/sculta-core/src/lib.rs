@@ -34,6 +34,7 @@ pub mod invariants;
 pub mod math;
 pub mod mesh;
 pub mod modifiers;
+pub mod physics;
 pub mod ops;
 pub mod png;
 pub mod primitives;

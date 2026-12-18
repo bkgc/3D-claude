@@ -325,6 +325,25 @@ Guía: [docs/how-to/juegos.md](docs/how-to/juegos.md).
 Ejemplos: [examples/juegos/](examples/juegos/) (claro del bosque para Unity, mazmorra, nivel de
 plataformas para Godot y props para Unreal).
 
+### Destrucción con físicas
+
+`fracture()` parte una pieza en trozos y `simulate()` calcula cómo caen, rebotan y chocan, y lo
+guarda como un clip de animación del `.glb`. El juego solo reproduce el clip, sin calcular
+físicas, así que sirve igual en móvil y en PC.
+
+```text
+fracture("torre", pieces=24, seed=7, impact=(0.7, 0, 1.6), inside=(0.82, 0.74, 0.62))
+simulate("torre", mode="explode", center=(1.1, 0, 1.5), force=6, clip="romper", shrink=0.5)
+simulate(["caja_1", "barril"], mode="drop", colliders=["mesa"], clip="caer")
+```
+
+![Torre que explota en trozos](docs/images/fisicas/torre.gif)
+
+![Cajas que caen sobre una mesa](docs/images/fisicas/cajas.gif)
+
+Guía: [docs/how-to/fisicas.md](docs/how-to/fisicas.md).
+Ejemplos: [examples/fisicas/](examples/fisicas/) (torre destruible y cajas que caen).
+
 ### Efectos en hojas de sprites
 
 `sculta vfx` dibuja explosiones, humo, fuego, impactos, magia, polvo, cortes y rayos como hojas
