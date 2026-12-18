@@ -204,6 +204,11 @@ pub struct Rig {
     pub turn: f64,
     /// Uniform size factor.
     pub size: f64,
+    /// Cloth and ropes simulated on this rig's clips (see [`crate::cloth`]); they are simulated
+    /// again whenever the clips or the body change.
+    pub cloths: Vec<crate::cloth::ClothSpec>,
+    /// Springy bones (hair, hats, ears, tails); simulated again when clips or parts change.
+    pub jiggles: Vec<crate::jiggle::JiggleSpec>,
 }
 
 // --- math -------------------------------------------------------------------------------------
@@ -379,7 +384,7 @@ fn q_slerp(a: Quat, b: Quat, t: f64) -> Quat {
 }
 
 /// Rotation, uniform scale and translation of an affine matrix (shear is dropped).
-fn decompose(m: &M4) -> ([f64; 3], Quat, [f64; 3]) {
+pub(crate) fn decompose(m: &M4) -> ([f64; 3], Quat, [f64; 3]) {
     let t = [m[0][3], m[1][3], m[2][3]];
     let col = |c: usize| [m[0][c], m[1][c], m[2][c]];
     let len = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -396,7 +401,7 @@ fn decompose(m: &M4) -> ([f64; 3], Quat, [f64; 3]) {
     (t, q_from_m3(&r), s)
 }
 
-fn q_from_m3(r: &[[f64; 3]; 3]) -> Quat {
+pub(crate) fn q_from_m3(r: &[[f64; 3]; 3]) -> Quat {
     let tr = r[0][0] + r[1][1] + r[2][2];
     let q = if tr > 0.0 {
         let s = (tr + 1.0).sqrt() * 2.0;
@@ -611,6 +616,8 @@ impl Rig {
             at: Vec3::ZERO,
             turn: 0.0,
             size: 1.0,
+            cloths: Vec::new(),
+            jiggles: Vec::new(),
         }
     }
 
@@ -1981,7 +1988,11 @@ pub fn add_glb_rigs(glb: &[u8], rigs: &[&Rig], mpu: f64, yup: bool) -> Result<Ve
                 let tex = arr_push(json, "textures", json!({"source": image_idx[t], "sampler": s}));
                 pbr["baseColorTexture"] = json!({"index": tex});
             }
-            mat_idx.push(arr_push(json, "materials", json!({"name": m.name, "pbrMetallicRoughness": pbr})));
+            let mut mat = json!({"name": m.name, "pbrMetallicRoughness": pbr});
+            if m.color[3] < 0.999 {
+                mat["alphaMode"] = json!("BLEND");
+            }
+            mat_idx.push(arr_push(json, "materials", mat));
         }
         for m in &rig.meshes {
             if m.pos.is_empty() || m.idx.is_empty() {

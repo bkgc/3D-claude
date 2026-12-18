@@ -23,6 +23,73 @@ sculta eval --scene examples/juegos/mazmorra.sculta -o mazmorra.glb
 
 ![Mazmorra](../docs/images/juegos/mazmorra.png)
 
+## Destrucción con físicas
+
+[examples/fisicas/](fisicas/) · Guía: [fisicas.md](../docs/how-to/fisicas.md)
+
+![Torre que explota](../docs/images/fisicas/torre.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `torre_destruible.sculta` | Torre de ladrillo partida en 24 trozos que explotan desde el golpe y desaparecen al final (clip `romper`). |
+| `cajas_caen.sculta` | Cajas, un barril y una caja frágil ya partida que caen sobre una mesa (clip `caer`). |
+
+```sh
+sculta eval --scene examples/fisicas/torre_destruible.sculta -o torre.glb
+```
+
+## Efectos en hojas de sprites
+
+[examples/vfx/](vfx/) · Guía: [efectos-vfx.md](../docs/how-to/efectos-vfx.md)
+
+![Efectos animados](../docs/images/vfx/efectos.gif)
+
+| Archivo | Qué es |
+|---|---|
+| `hacer_efectos.sh` | Las ocho hojas de la guía y dos variantes de color con `sculta vfx`. |
+| `unity/Sculta3DClaudeVfx.cs` | Menú de Unity que arma material y Particle System desde la hoja y su `.json`. |
+
+```sh
+sculta vfx magia --color "#3ddc84" -o fx/magia_verde
+```
+
+## Modelos 3D a sprites
+
+[examples/sprites/](sprites/) · Guía: [sprites-3d.md](../docs/how-to/sprites-3d.md)
+
+![Hoja del lobo corriendo](../docs/images/sprites/hoja_lobo.png)
+
+| Archivo | Qué es |
+|---|---|
+| `hacer_sprites.sh` | Caballero, lobo y mago en 8 o 4 direcciones (suave, toon y pixel art), molino y cofre. |
+| `unity/Sculta3DClaudeSprites.cs` | Menú de Unity que corta la hoja y crea un clip y un Animator por dirección. |
+
+```sh
+sculta sprites --clip run --shading toon --outline "#1b1726" --size 96 -o sprites/lobo examples/characters/lobo.sculta
+```
+
+## Mallas de efectos y disolución
+
+[examples/efectos/](efectos/) · Guía: [mallas-efectos.md](../docs/how-to/mallas-efectos.md)
+
+![Las 8 mallas de efectos](../docs/images/efectos/mallas.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `catalogo.sculta` | Las 8 formas (tajo, onda, rayo, cono, aura, escudo, tornado, portal), cada una animada. |
+| `espadazo.sculta` | Ataque de espada: dos tajos, una onda en el suelo y un destello. |
+| `hechizos.sculta` | Escudo, curación con aura y portal con su borde. |
+
+```sh
+sculta eval --scene examples/efectos/espadazo.sculta -o espadazo.glb
+```
+
+`unity/` tiene los shaders `3D-claude/Efecto` y `3D-claude/Disolucion` (URP), el componente
+`Sculta3DClaudeDisolver` y un menú que les pone los shaders a los modelos; `godot/` tiene los dos
+shaders para Godot 4.
+
+![Disolución](../docs/images/efectos/disolucion.gif)
+
 ## Materiales y shaders procedurales
 
 [examples/shaders/](shaders/) · 24 presets (madera, mármol, ladrillos, oro, lava, vidrio...) que se
@@ -64,6 +131,52 @@ nuevos hechos hueso por hueso y personajes propios sobre el mismo esqueleto.
 ```sh
 cd examples/kaykit_personajes
 sculta eval --no-strict --scene maniqui.sculta -o maniqui.glb
+```
+
+## Telas y cuerdas
+
+[examples/telas/](telas/) · Guía: [telas-y-cuerdas.md](../docs/how-to/telas-y-cuerdas.md)
+
+![Capa sobre un personaje](../docs/images/telas/capa.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `bandera.sculta` | Bandera en un mástil, estandarte en una viga y puente de cuerda, con viento en bucle. |
+| `capa.sculta` | Capa sobre un personaje de KayKit, simulada en quieto, lanzar, recoger y correr. |
+
+```sh
+cd examples/telas
+sculta eval --no-strict --scene capa.sculta -o capa.glb
+```
+
+## Rebote en personajes
+
+[examples/rebote/](rebote/) · Guía: [rebote-en-personajes.md](../docs/how-to/rebote-en-personajes.md)
+
+![Sombrero, pelo y cresta con rebote](../docs/images/rebote/rebote.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `rebote.sculta` | Mago con sombrero, melena que gira desde arriba y guardia con cresta, en quieto, golpe y bailar. |
+
+```sh
+cd examples/rebote
+sculta eval --no-strict --scene rebote.sculta -o rebote.glb
+```
+
+## Fluidos
+
+[examples/fluidos/](fluidos/) · Guía: [fluidos.md](../docs/how-to/fluidos.md)
+
+![Agua en un vaso, una ola contra una roca y miel para móvil](../docs/images/fluidos/fluidos.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `fluidos.sculta` | Un chorro de agua que llena un vaso y una ola que choca con una roca (calidad PC), y una bola de miel que cae en un plato (calidad móvil). |
+
+```sh
+cd examples/fluidos
+sculta eval --no-strict --scene fluidos.sculta -o fluidos.glb
 ```
 
 ## Cuerpos blandos

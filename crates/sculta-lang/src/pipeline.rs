@@ -661,15 +661,19 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "sweep" => 2,
         "text3d" | "text" => 3,
         "gear" => 5,
+        "effect" | "efecto" => 2,
         "load_scene" | "load_solid" => 2,
         "load" | "import" => 2,
         "pivot" | "group" => 2,
         "animate" => 1,
         "character" => 2,
         "rig" | "rig_clips" | "rig_clip" | "rig_attach" | "rig_paint" => 2,
-        "rig_shape" => 3,
         "soft_body" | "blando" => 2,
+        "rig_shape" => 3,
+        "fluid" | "fluido" => 2,
         "rig_info" | "rig_character" => 1,
+        "cloth" | "tela" => 2,
+        "jiggle" | "rebote" => 2,
         "smooth" => 3,
         "flat" => 1,
         "between" => 2,
@@ -678,6 +682,8 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "lods" => 2,
         "collider" => 2,
         "scatter" => 3,
+        "fracture" => 2,
+        "simulate" => 1,
         _ => return None,
     })
 }
@@ -784,6 +790,8 @@ const CALL_NAMES: &[&str] = &[
     "text3d",
     "text",
     "gear",
+    "effect",
+    "efecto",
     "load",
     "import",
     "load_scene",
@@ -805,6 +813,8 @@ const CALL_NAMES: &[&str] = &[
     "group",
     "animate",
     "character",
+    "soft_body",
+    "blando",
     "rig",
     "rig_character",
     "rig_clips",
@@ -813,13 +823,19 @@ const CALL_NAMES: &[&str] = &[
     "rig_paint",
     "rig_shape",
     "rig_info",
-    "soft_body",
-    "blando",
+    "cloth",
+    "tela",
+    "jiggle",
+    "rebote",
+    "fluid",
+    "fluido",
     "inst",
     "instance",
     "lods",
     "collider",
     "scatter",
+    "fracture",
+    "simulate",
     "between",
     "tangents",
     "decal_anchor",
@@ -1022,15 +1038,33 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "rig_paint" => &["name", "mesh", "color", "texture", "metallic", "roughness", "hide", "remove"],
         "rig_shape" => &["name", "bone", "scale"],
         "rig_info" => &["name"],
+        "cloth" | "tela" => &[
+            "name", "kind", "on", "rig", "bone", "at", "turn", "width", "height", "length", "radius", "cols", "rows",
+            "detail", "color", "stripes", "texture", "wind", "gust", "stiffness", "damping", "duration", "clip",
+            "offset", "end", "collide", "run_wind", "clips",
+        ],
+        "jiggle" | "rebote" => &[
+            "name", "on", "rig", "parts", "part", "bone", "pivot", "bones", "stiffness", "damping", "amount", "max_angle",
+            "clips",
+        ],
         "soft_body" | "blando" => &[
             "part", "motion", "quality", "stiffness", "damping", "bounce", "friction", "height", "velocity", "spin", "push",
             "amount", "duration", "fps", "floor", "resolution", "collide",
+        ],
+        "fluid" | "fluido" => &[
+            "name", "kind", "liquid", "quality", "at", "velocity", "width", "size", "radius", "emit", "duration", "particle",
+            "viscosity", "color", "opacity", "floor", "fps", "detail", "max_particles", "collide",
         ],
         "inst" | "instance" => &[
             "part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent",
             "name",
         ],
         "lods" => &["part", "ratios", "levels"],
+        "fracture" => &["part", "pieces", "seed", "impact", "inside", "name"],
+        "simulate" => &[
+            "target", "parts", "clip", "mode", "start", "center", "force", "duration", "fps", "delay",
+            "bounce", "friction", "gravity", "ground", "colliders", "shrink", "spin", "seed",
+        ],
         "collider" => &["part", "kind", "shape", "naming", "engine", "max_verts", "ratio", "name"],
         "scatter" => &[
             "mesh", "proto", "on", "count", "seed", "min_dist", "spacing", "align", "spin", "scale",
@@ -1055,6 +1089,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
         "text3d" | "text" => &["text", "size", "h", "height", "depth", "d", "t", "rot", "rotate", "at", "center", "z0"],
         "gear" => &["teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "rot", "rotate", "at", "center", "z0"],
+        "effect" | "efecto" => &[
+            "shape", "kind", "radius", "r", "height", "h", "width", "w", "arc", "twist", "segments", "segs", "color",
+            "strength", "glow", "fade", "alpha", "rot", "rotate", "at", "center", "z0",
+        ],
         "load_scene" => &["path", "yup", "frames"],
         "load_solid" => &["path", "yup"],
         "load" | "import" => &["path", "file", "yup", "rot", "rotate", "at", "center", "z0"],
@@ -1482,6 +1520,348 @@ impl<'a> Parser<'a> {
         Ok(Val::Num((self.scene.part_names().len() - before) as f64))
     }
 
+    /// `fluid(...)` / `fluido(...)`: a liquid simulated and baked into its own rig.
+    fn eval_fluid(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::fluid::{self, FluidKind, FluidSpec, Liquid, Quality};
+        let name = pos
+            .first()
+            .or_else(|| kw.get("name"))
+            .ok_or(format!("{ctx}: missing liquid name, e.g. fluido(\"agua\", \"chorro\", at=(0, 0, 1.5))"))?
+            .as_str(ctx)?
+            .trim()
+            .to_string();
+        let kinds = || FluidKind::ALL.iter().map(|k| format!("{}/{}", k.name(), k.spanish())).collect::<Vec<_>>().join(", ");
+        let kind_s = kw
+            .get("kind")
+            .or_else(|| pos.get(1))
+            .ok_or(format!("{ctx}: give the kind of liquid ({})", kinds()))?
+            .as_str(ctx)?;
+        let kind = FluidKind::parse(kind_s).ok_or(format!("{ctx}: unknown liquid kind '{kind_s}' (kinds: {})", kinds()))?;
+        if self.scene.rig(&name).is_some() {
+            return Err(format!("{ctx}: '{name}' already names a character or effect; give the liquid another name"));
+        }
+        let mpu = self.scene.unit.meters_per_unit();
+        let num = |k: &str| kw.get(k).map(|v| v.as_num(ctx)).transpose();
+        let mut s = FluidSpec::new(&name, kind);
+        if let Some(v) = kw.get("liquid") {
+            let l = v.as_str(ctx)?;
+            s.liquid = Liquid::parse(l).ok_or(format!(
+                "{ctx}: unknown liquid '{l}' (liquids: {})",
+                Liquid::ALL.iter().map(|x| format!("{}/{}", x.name(), x.spanish())).collect::<Vec<_>>().join(", ")
+            ))?;
+        }
+        if let Some(v) = kw.get("quality") {
+            let q = v.as_str(ctx)?;
+            s.quality = Quality::parse(q).ok_or(format!("{ctx}: quality= is \"pc\" (smooth surface) or \"movil\" (one blob per particle), got '{q}'"))?;
+        }
+        if let Some(v) = kw.get("at") {
+            s.at = v.as_vec3(ctx)?;
+        }
+        if let Some(v) = kw.get("velocity") {
+            s.velocity = v.as_vec3(ctx)?;
+        }
+        if let Some(v) = kw.get("size") {
+            s.size = match v {
+                Val::Num(_) => {
+                    let x = v.as_num(ctx)?;
+                    Vec3::new(x, x, x)
+                }
+                _ => v.as_vec3(ctx)?,
+            };
+        }
+        for (k, slot) in [("width", &mut s.width), ("radius", &mut s.radius), ("emit", &mut s.emit), ("duration", &mut s.duration), ("detail", &mut s.detail)] {
+            if let Some(x) = num(k)? {
+                *slot = x;
+            }
+        }
+        s.particle = num("particle")?;
+        s.viscosity = num("viscosity")?;
+        s.color = kw.get("color").map(|v| v.as_color3(ctx)).transpose()?;
+        s.opacity = num("opacity")?.map(|x| x as f32);
+        if let Some(v) = kw.get("floor") {
+            s.floor = match v {
+                Val::Bool(false) => None,
+                Val::Bool(true) => Some(0.0),
+                _ => Some(v.as_num(ctx)?),
+            };
+        }
+        if let Some(x) = num("fps")? {
+            if !(x.is_finite() && x.fract() == 0.0 && (1.0..=1000.0).contains(&x)) {
+                return Err(format!("{ctx}: fps= must be a whole number"));
+            }
+            s.fps = x as u32;
+        }
+        if let Some(x) = num("max_particles")? {
+            if !(x.is_finite() && x.fract() == 0.0 && x >= 1.0) {
+                return Err(format!("{ctx}: max_particles= must be a whole number"));
+            }
+            s.max_particles = Some(x as usize);
+        }
+        let mut tris = Vec::new();
+        if let Some(v) = kw.get("collide") {
+            let names: Vec<String> = match v {
+                Val::Str(x) => vec![x.trim().to_string()],
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(|x| x.trim().to_string())).collect::<Result<_, _>>()?,
+                _ => return Err(format!("{ctx}: collide= is a part name or a list of part names, e.g. collide=[\"vaso\", \"mesa\"]")),
+            };
+            for n in names {
+                let mesh = self.scene.get_part(&n).map_err(|e| format!("{ctx}: collide=: {e}"))?.triangulated();
+                for f in &mesh.faces {
+                    if f.verts.len() == 3 {
+                        tris.push([mesh.verts[f.verts[0]], mesh.verts[f.verts[1]], mesh.verts[f.verts[2]]]);
+                    }
+                }
+            }
+        }
+        let (rig, notes) = fluid::bake(&s, &tris, mpu).map_err(|e| format!("{ctx}: {e}"))?;
+        self.scene.set_rig(rig).map_err(|e| format!("{ctx}: {e}"))?;
+        for n in notes {
+            self.scene.push_note(n);
+        }
+        Ok(Val::Bool(true))
+    }
+
+    /// Points of the scene parts riding a character's bones (world, model units), so cloth
+    /// collides with the body that `rig_character` builds out of parts.
+    fn cloth_body(&self, r: &sculta_core::rig::Rig) -> Vec<(usize, Vec3)> {
+        let mut out = Vec::new();
+        for a in &r.attachments {
+            if let Ok(m) = self.scene.get_part(&a.part) {
+                let step = (m.verts.len() / 600).max(1);
+                out.extend(m.verts.iter().step_by(step).map(|v| (a.bone, *v)));
+            }
+        }
+        out
+    }
+
+    /// Vertices (world, model units) of the parts a character's jiggles move, plus `extra` parts.
+    fn jiggle_verts(&self, r: &sculta_core::rig::Rig, extra: &[String]) -> sculta_core::jiggle::PartVerts {
+        let mut out = sculta_core::jiggle::PartVerts::new();
+        for p in r.jiggles.iter().flat_map(|j| &j.parts).chain(extra) {
+            if let Ok(m) = self.scene.get_part(p) {
+                out.insert(p.clone(), m.verts.clone());
+            }
+        }
+        out
+    }
+
+    /// Simulate a character's cloth again after its clips, shape or parts changed.
+    fn refresh_cloths(&self, r: &mut sculta_core::rig::Rig, ctx: &str) -> Result<(), String> {
+        if r.cloths.is_empty() {
+            return Ok(());
+        }
+        let body = self.cloth_body(r);
+        sculta_core::cloth::refresh(r, &body, self.scene.unit.meters_per_unit()).map_err(|e| format!("{ctx}: cloth: {e}"))
+    }
+
+    /// `cloth("capa", "cape", on="hero")` or `cloth("bandera", "flag", at=[0,0,4])`.
+    fn eval_cloth(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::cloth::{self, ClothKind, ClothSpec};
+        use sculta_core::rig::RigImage;
+        let name = pos
+            .first()
+            .or_else(|| kw.get("name"))
+            .ok_or(format!("{ctx}: missing cloth name, e.g. cloth(\"capa\", \"cape\", on=\"hero\")"))?
+            .as_str(ctx)?
+            .trim()
+            .to_string();
+        let kinds = || ClothKind::ALL.iter().map(|k| format!("{}/{}", k.name(), k.spanish())).collect::<Vec<_>>().join(", ");
+        let kind_s = kw
+            .get("kind")
+            .or_else(|| pos.get(1))
+            .ok_or(format!("{ctx}: give the kind of cloth ({})", kinds()))?
+            .as_str(ctx)?;
+        let kind = ClothKind::parse(kind_s).ok_or(format!("{ctx}: unknown cloth kind '{kind_s}' (kinds: {})", kinds()))?;
+        let mpu = self.scene.unit.meters_per_unit();
+        let num = |k: &str| kw.get(k).map(|v| v.as_num(ctx)).transpose();
+        let count = |k: &str| -> Result<Option<usize>, String> {
+            match num(k)? {
+                Some(x) if x.is_finite() && x >= 0.0 && x.fract() == 0.0 => Ok(Some(x as usize)),
+                Some(_) => Err(format!("{ctx}: {k}= must be a whole number")),
+                None => Ok(None),
+            }
+        };
+        let mut s = ClothSpec::new(&name, kind);
+        s.width = num("width")?;
+        s.height = num("height")?.or(num("length")?);
+        if let Some(r) = num("radius")? {
+            s.radius = r;
+        }
+        s.cols = count("cols")?;
+        s.rows = count("rows")?;
+        if let Some(d) = count("detail")? {
+            s.detail = d;
+        }
+        s.color = kw.get("color").map(|v| v.as_color3(ctx)).transpose()?;
+        if let Some(v) = kw.get("stripes") {
+            let Val::List(items) = v else { return Err(format!("{ctx}: stripes= is a list of colours, top to bottom")) };
+            s.stripes = items.iter().map(|c| c.as_color3(ctx)).collect::<Result<_, _>>()?;
+            if s.stripes.is_empty() || s.stripes.len() > 16 {
+                return Err(format!("{ctx}: stripes= takes 1 to 16 colours"));
+            }
+        }
+        if let Some(v) = kw.get("texture") {
+            let f = v.as_str(ctx)?;
+            let bytes = self.scene.read_binary_asset(f).map_err(|e| format!("{ctx}: {e}"))?;
+            let mime = if bytes.starts_with(b"\x89PNG") {
+                "image/png"
+            } else if bytes.starts_with(&[0xFF, 0xD8]) {
+                "image/jpeg"
+            } else {
+                return Err(format!("{ctx}: texture '{f}' must be a PNG or JPEG image"));
+            };
+            s.texture = Some(RigImage { mime: mime.into(), bytes: std::sync::Arc::new(bytes) });
+        }
+        s.wind = kw.get("wind").map(|v| v.as_vec3(ctx)).transpose()?;
+        for (k, slot) in [("gust", &mut s.gust), ("stiffness", &mut s.stiffness), ("damping", &mut s.damping), ("duration", &mut s.duration)] {
+            if let Some(x) = num(k)? {
+                *slot = x;
+            }
+        }
+        s.clip = kw.get("clip").map(|v| v.as_str(ctx).map(|x| x.trim().to_string())).transpose()?;
+        s.bone = kw.get("bone").map(|v| v.as_str(ctx).map(|x| x.trim().to_string())).transpose()?;
+        if let Some(v) = kw.get("offset") {
+            s.offset = v.as_vec3(ctx)?;
+        }
+        s.end = kw.get("end").map(|v| v.as_vec3(ctx)).transpose()?;
+        if let Some(v) = kw.get("collide") {
+            s.collide = v.as_bool(ctx)?;
+        }
+        if let Some(v) = kw.get("run_wind") {
+            s.run_wind = v.as_bool(ctx)?;
+        }
+        if let Some(v) = kw.get("clips") {
+            s.clips = Some(match v {
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+                other => vec![other.as_str(ctx)?.to_string()],
+            });
+        }
+        let on = kw.get("on").or_else(|| kw.get("rig")).map(|v| v.as_str(ctx).map(|x| x.trim().to_string())).transpose()?;
+        match on {
+            Some(rig_name) => {
+                for k in ["at", "turn", "duration"] {
+                    if kw.contains_key(k) && !(k == "duration" && self.scene.rig(&rig_name).is_some_and(|r| r.clips.is_empty())) {
+                        return Err(format!("{ctx}: {k}= is for a cloth that stands alone; on a character it follows the character's clips"));
+                    }
+                }
+                let Some(r) = self.scene.rig(&rig_name) else {
+                    let is_group_character = self.scene.group_paths().contains(&rig_name);
+                    return Err(if is_group_character {
+                        format!("{ctx}: '{rig_name}' is a character() made of groups; cloth rides skinned characters, so make it with rig_character(\"{rig_name}\") or rig(\"{rig_name}\")")
+                    } else {
+                        format!("{ctx}: no character '{rig_name}' yet; make it with rig_character(\"{rig_name}\") or rig(\"{rig_name}\") first")
+                    });
+                };
+                let mut r = r.clone();
+                let body = self.cloth_body(&r);
+                let note = cloth::attach(&mut r, s, &body, mpu).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(note);
+            }
+            None => {
+                if kw.contains_key("bone") || kw.contains_key("clips") {
+                    return Err(format!("{ctx}: bone= and clips= go with on=\"<character>\""));
+                }
+                if self.scene.rig(&name).is_some_and(|r| r.cloths.iter().all(|c| c.name != name)) {
+                    return Err(format!("{ctx}: '{name}' already names a character; give the cloth another name"));
+                }
+                let at = kw.get("at").map(|v| v.as_vec3(ctx)).transpose()?.unwrap_or(Vec3::ZERO);
+                let turn = num("turn")?.unwrap_or(0.0);
+                let r = cloth::standalone(s, at, turn, mpu).map_err(|e| format!("{ctx}: {e}"))?;
+                let n = r.bones.len() - 1;
+                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(format!("cloth '{name}': {} with {n} particles (bones), clip '{}'", kind.name(), self.scene.rig(&name).map(|r| r.clips[0].name.clone()).unwrap_or_default()));
+            }
+        }
+        Ok(Val::Bool(true))
+    }
+
+    /// Simulate a character's jiggles again after its clips or parts changed.
+    fn refresh_jiggles(&self, r: &mut sculta_core::rig::Rig, ctx: &str) -> Result<(), String> {
+        if r.jiggles.is_empty() {
+            return Ok(());
+        }
+        let verts = self.jiggle_verts(r, &[]);
+        sculta_core::jiggle::refresh(r, &verts, self.scene.unit.meters_per_unit()).map_err(|e| format!("{ctx}: jiggle: {e}"))
+    }
+
+    /// `jiggle("hero", "sombrero", parts=["hat"])` or `jiggle("dragon", "cola", bones=["tail1", "tail2"])`.
+    fn eval_jiggle(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::jiggle::{self, JiggleSpec, Pivot};
+        let rig_name = pos
+            .first()
+            .or_else(|| kw.get("on"))
+            .or_else(|| kw.get("rig"))
+            .ok_or(format!("{ctx}: say which character, e.g. jiggle(\"hero\", \"sombrero\", parts=[\"hat\"])"))?
+            .as_str(ctx)?
+            .trim()
+            .to_string();
+        let Some(r) = self.scene.rig(&rig_name) else {
+            return Err(if self.scene.group_paths().contains(&rig_name) {
+                format!("{ctx}: '{rig_name}' is a character() made of groups; jiggle rides skinned characters, so make it with rig_character(\"{rig_name}\") or rig(\"{rig_name}\")")
+            } else {
+                format!("{ctx}: no character '{rig_name}' yet; make it with rig_character(\"{rig_name}\") or rig(\"{rig_name}\") first")
+            });
+        };
+        let mut r = r.clone();
+        let list = |v: &Val| -> Result<Vec<String>, String> {
+            match v {
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(|s| s.trim().to_string())).collect(),
+                other => Ok(vec![other.as_str(ctx)?.trim().to_string()]),
+            }
+        };
+        let mut parts = match kw.get("parts").or_else(|| kw.get("part")) {
+            Some(v) => list(v)?,
+            None => Vec::new(),
+        };
+        // rig_character names its parts "<character>_<piece>": "hat" finds "hero_hat".
+        for p in &mut parts {
+            if self.scene.get_part(p).is_err() {
+                let long = format!("{rig_name}_{p}");
+                if self.scene.get_part(&long).is_ok() {
+                    *p = long;
+                }
+            }
+        }
+        let bones = match kw.get("bones") {
+            Some(v) => list(v)?,
+            None => Vec::new(),
+        };
+        let name = match pos.get(1).or_else(|| kw.get("name")) {
+            Some(v) => v.as_str(ctx)?.trim().to_string(),
+            None => {
+                let base = parts.first().or(bones.first()).cloned().unwrap_or_default();
+                let base = base.strip_prefix(&format!("{rig_name}_")).unwrap_or(&base).to_string();
+                let clean: String = base.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                format!("{clean}_jiggle")
+            }
+        };
+        let mut s = JiggleSpec::new(&name);
+        s.parts = parts;
+        s.bones = bones;
+        s.bone = kw.get("bone").map(|v| v.as_str(ctx).map(|x| x.trim().to_string())).transpose()?;
+        if let Some(v) = kw.get("pivot") {
+            s.pivot = match v {
+                Val::Str(w) => Pivot::parse(w).ok_or(format!("{ctx}: pivot= is {}", Pivot::WORDS))?,
+                other => Pivot::Point(other.as_vec3(ctx)?),
+            };
+        }
+        for (k, slot) in [("stiffness", &mut s.stiffness), ("damping", &mut s.damping), ("amount", &mut s.amount), ("max_angle", &mut s.max_angle)] {
+            if let Some(v) = kw.get(k) {
+                *slot = v.as_num(ctx)?;
+            }
+        }
+        if let Some(v) = kw.get("clips") {
+            s.clips = Some(list(v)?);
+        }
+        let extra = s.parts.clone();
+        let verts = self.jiggle_verts(&r, &extra);
+        let note = jiggle::attach(&mut r, s, &verts, self.scene.unit.meters_per_unit()).map_err(|e| format!("{ctx}: {e}"))?;
+        self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+        self.scene.push_note(note);
+        Ok(Val::Bool(true))
+    }
+
     /// `soft_body(...)` / `blando(...)`: turns a part into a jelly rig with baked wobble clips.
     fn eval_soft_body(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
         use sculta_core::softbody::{self, Motion, Quality, SoftSpec};
@@ -1689,12 +2069,19 @@ impl<'a> Parser<'a> {
                 // A character made again keeps the parts already on its bones.
                 if let Some(old) = self.scene.rig(&name) {
                     for a in &old.attachments {
-                        let bone_name = &old.bones[a.bone].name;
+                        // Parts a jiggle moved onto its own bone go back to the bone they rode.
+                        let bone_name = sculta_core::jiggle::home_of(old, &a.part).unwrap_or(&old.bones[a.bone].name);
                         if let Ok(b) = r.bone(bone_name) {
                             r.attachments.push(rig::Attachment { part: a.part.clone(), bone: b });
                         }
                     }
+                    // Its jiggles carry over and are simulated again on the new skeleton.
+                    r.jiggles = old.jiggles.clone();
+                    for j in &mut r.jiggles {
+                        j.reset();
+                    }
                 }
+                self.refresh_jiggles(&mut r, ctx)?;
                 let (nb, nm, nc) = (r.bones.len(), r.meshes.len(), r.clips.len());
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 self.scene.push_note(format!("rig '{name}': {nb} bones, {nm} meshes, {nc} clips"));
@@ -1713,6 +2100,8 @@ impl<'a> Parser<'a> {
                 let mut r = get_rig(self.scene)?;
                 let bytes = self.scene.read_binary_asset(&f).map_err(|e| format!("{ctx}: {e}"))?;
                 let added = r.add_clips_from_glb(&bytes, only.as_deref()).map_err(|e| format!("{ctx}: '{f}': {e}"))?;
+                self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 self.scene.push_note(format!("rig '{name}': added clips {}", added.join(", ")));
                 Ok(Val::Num(added.len() as f64))
@@ -1737,6 +2126,8 @@ impl<'a> Parser<'a> {
                     for p in &list {
                         made.push(r.add_preset(p, clip.as_deref(), mpu).map_err(|e| format!("{ctx}: {e}"))?);
                     }
+                    self.refresh_cloths(&mut r, ctx)?;
+                    self.refresh_jiggles(&mut r, ctx)?;
                     self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                     self.scene.push_note(format!("rig '{name}': clips {}", made.join(", ")));
                     return Ok(Val::Num(made.len() as f64));
@@ -1787,6 +2178,8 @@ impl<'a> Parser<'a> {
                     };
                     r.key_clip(&clip, base, BoneKeys { bone, times, rot, mv, ease }, mpu).map_err(|e| format!("{ctx}: {e}"))?;
                 }
+                self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Bool(true))
             }
@@ -1809,6 +2202,8 @@ impl<'a> Parser<'a> {
                     r.attachments.retain(|a| &a.part != p);
                     r.attachments.push(rig::Attachment { part: p.clone(), bone });
                 }
+                self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Num(parts.len() as f64))
             }
@@ -1824,6 +2219,8 @@ impl<'a> Parser<'a> {
                     let roughness = kw.get("roughness").map(|v| v.as_num(ctx).map(|x| x as f32)).transpose()?;
                     r.paint(&mesh, color, texture, metallic, roughness).map_err(|e| format!("{ctx}: {e}"))?
                 };
+                self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Num(n as f64))
             }
@@ -1839,6 +2236,8 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: '{name}' has no meshes of its own to reshape; scale the parts on its bones instead"));
                 }
                 r.shape_meshes(bone, scale);
+                self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Bool(true))
             }
@@ -3369,6 +3768,9 @@ impl<'a> Parser<'a> {
             "rig" | "rig_character" | "rig_clips" | "rig_clip" | "rig_attach" | "rig_paint" | "rig_shape" | "rig_info" => {
                 return self.eval_rig_call(name, &pos, &kw, &ctx)
             }
+            "cloth" | "tela" => return self.eval_cloth(&pos, &kw, &ctx),
+            "jiggle" | "rebote" => return self.eval_jiggle(&pos, &kw, &ctx),
+            "fluid" | "fluido" => return self.eval_fluid(&pos, &kw, &ctx),
             "soft_body" | "blando" => return self.eval_soft_body(&pos, &kw, &ctx),
             "group" => {
                 let path = pos
@@ -3543,6 +3945,8 @@ impl<'a> Parser<'a> {
             "lods" => return self.eval_lods(&pos, &kw, &ctx),
             "collider" => return self.eval_collider(&pos, &kw, &ctx),
             "scatter" => return self.eval_scatter(&pos, &kw, arg_names, &ctx),
+            "fracture" => return self.eval_fracture(&pos, &kw, &ctx),
+            "simulate" => return self.eval_simulate(&pos, &kw, &ctx),
             "between" => {
                 let a = kw
                     .get("a")
@@ -3947,6 +4351,48 @@ impl<'a> Parser<'a> {
                 sculta_core::primitives::make_text_3d(txt, h, d, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
+            "effect" | "efecto" => {
+                use sculta_core::effects::{effect_mesh, EffectParams, EffectShape};
+                let shape_name = kw
+                    .get("shape")
+                    .or_else(|| kw.get("kind"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: name the shape, e.g. effect(\"slash\", radius=1.2)"))?
+                    .as_str(&ctx)?;
+                let shape = EffectShape::parse(shape_name).ok_or_else(|| {
+                    let all: Vec<String> = EffectShape::ALL.iter().map(|s| format!("{} ({})", s.name(), s.spanish())).collect();
+                    format!("{ctx}: unknown effect shape '{shape_name}'; use one of {}", all.join(", "))
+                })?;
+                let mut p = EffectParams { shape, ..EffectParams::default() };
+                p.radius = get_num_any(1, &["radius", "r"], Some(1.0))?;
+                let opt = |keys: &[&str]| -> Result<Option<f64>, String> {
+                    keys.iter().find_map(|k| kw.get(*k)).map(|v| v.as_num(&ctx)).transpose()
+                };
+                p.height = opt(&["height", "h"])?;
+                p.width = opt(&["width", "w"])?;
+                if let Some(v) = opt(&["arc"])? {
+                    p.arc = v;
+                }
+                if let Some(v) = opt(&["twist"])? {
+                    p.twist = v;
+                }
+                if let Some(v) = opt(&["segments", "segs"])? {
+                    p.segments = Some(whole_count(v, &ctx)?);
+                }
+                if let Some(v) = kw.get("color") {
+                    p.color = v.as_color3(&ctx)?;
+                }
+                if let Some(v) = opt(&["strength", "glow"])? {
+                    p.strength = v as f32;
+                }
+                if let Some(v) = opt(&["fade"])? {
+                    p.fade = v;
+                }
+                if let Some(v) = opt(&["alpha"])? {
+                    p.alpha = v as f32;
+                }
+                effect_mesh(&p, op_id).map_err(|e| format!("{ctx}: {e}"))?
+            }
             "gear" => {
                 let teeth = whole_count_named(
                     get_num_any(0, &["teeth", "z", "n"], None)?,
@@ -4097,6 +4543,18 @@ impl<'a> Parser<'a> {
                     mesh.translate(Vec3::new(0.0, 0.0, z0 - bb.min.z));
                 }
             }
+        }
+        if matches!(name, "effect" | "efecto") && mesh.pivot.is_none() {
+            // An effect turns and grows about its own origin (the centre of the slash or ring, the
+            // foot of the beam), so animate() and engines spin it in place.
+            let mut o = match kw.get("at").or_else(|| kw.get("center")) {
+                Some(v) => v.as_vec3_list(&ctx)?.first().copied().unwrap_or(Vec3::ZERO),
+                None => Vec3::ZERO,
+            };
+            if let Some(z0v) = kw.get("z0") {
+                o.z = z0v.as_num(&ctx)?;
+            }
+            mesh.pivot = Some(sculta_core::Pivot::Point([o.x, o.y, o.z]));
         }
         Ok(Val::Mesh(Arc::new(mesh)))
     }
@@ -6068,6 +6526,211 @@ impl<'a> Parser<'a> {
             kind.name()
         ));
         Ok(Val::Str(name))
+    }
+
+    /// Part names under a group path (the group itself or any subgroup), in scene order.
+    fn parts_in_group(&self, group: &str) -> Vec<String> {
+        let sub = format!("{group}/");
+        self.scene
+            .part_names()
+            .into_iter()
+            .filter(|p| self.scene.part_group(p).is_some_and(|g| g == group || g.starts_with(&sub)))
+            .collect()
+    }
+
+    /// `fracture("vase", pieces=12, seed=1, impact=(x,y,z), inside="#c8b49a")`: split a part into
+    /// Voronoi pieces `vase_00`, `vase_01`, ... in group "vase" (Blender's Cell Fracture).
+    fn eval_fracture(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::physics::{fracture, FractureParams};
+        let part = self.part_name_arg(kw.get("part").or_else(|| pos.first()), "the part", ctx)?.to_string();
+        if self.scene.animations().iter().any(|t| t.target == part) || self.scene.is_rig_attached(&part) {
+            return Err(format!("{ctx}: '{part}' is already animated or on a rig; fracture it before animating"));
+        }
+        let mut p = FractureParams::default();
+        if let Some(v) = kw.get("pieces").or_else(|| pos.get(1)) {
+            let n = v.as_num(ctx)?;
+            if !(n.fract() == 0.0 && (2.0..=sculta_core::physics::MAX_PIECES as f64).contains(&n)) {
+                return Err(format!("{ctx}: pieces must be a whole number 2..={}, got {n}", sculta_core::physics::MAX_PIECES));
+            }
+            p.pieces = n as usize;
+        }
+        if let Some(v) = kw.get("seed") {
+            let n = v.as_num(ctx)?;
+            if !(n >= 0.0 && n.fract() == 0.0) {
+                return Err(format!("{ctx}: seed must be a whole number >= 0"));
+            }
+            p.seed = n as u64;
+        }
+        if let Some(v) = kw.get("impact") {
+            p.impact = Some(v.as_vec3(ctx)?);
+        }
+        if let Some(v) = kw.get("inside") {
+            p.inside = Some(v.as_color3(ctx)?);
+        }
+        let mesh = Arc::clone(self.scene.get_part(&part).map_err(|e| format!("{ctx}: {e}"))?);
+        let pieces = fracture(&mesh, &p).map_err(|e| format!("{ctx}: {e}"))?;
+        let base = match kw.get("name") {
+            Some(v) => v.as_str(ctx)?.to_string(),
+            None => part.clone(),
+        };
+        let group = match self.scene.part_group(&part) {
+            Some(g) => format!("{g}/{base}"),
+            None => base.clone(),
+        };
+        self.scene.remove_part(&part).map_err(|e| format!("{ctx}: {e}"))?;
+        let width = if pieces.len() > 100 { 3 } else { 2 };
+        let mut names = Vec::new();
+        for (i, mut m) in pieces.into_iter().enumerate() {
+            let name = format!("{base}_{i:0width$}");
+            m.pivot = Some(sculta_core::Pivot::Center);
+            self.scene.set_part(name.clone(), m).map_err(|e| self.map_scene_err(ctx, e))?;
+            self.scene.set_part_group(&name, &group).map_err(|e| format!("{ctx}: {e}"))?;
+            names.push(Val::Str(name));
+        }
+        self.scene.push_note(format!("fracture '{part}': {} pieces in group '{group}'", names.len()));
+        Ok(Val::List(names))
+    }
+
+    /// `simulate("vase", mode="explode", center=(0,0,0.3), force=3, duration=3, clip="break")`:
+    /// rigid-body physics on parts (or every part of a group), baked into an animation clip.
+    fn eval_simulate(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::physics::{simulate, BodyInput, SimParams, Start, StaticBox};
+        let target = kw
+            .get("target")
+            .or_else(|| kw.get("parts"))
+            .or_else(|| pos.first())
+            .ok_or(format!("{ctx}: name the parts or the group to simulate, e.g. simulate(\"vase\", mode=\"explode\")"))?;
+        let names_in: Vec<String> = match target {
+            Val::List(items) => items.iter().map(|v| v.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+            v => vec![v.as_str(ctx)?.to_string()],
+        };
+        let parts_now = self.scene.part_names();
+        let mut names: Vec<String> = Vec::new();
+        for n in &names_in {
+            if parts_now.contains(n) {
+                names.push(n.clone());
+            } else {
+                let g = self.parts_in_group(n);
+                if g.is_empty() {
+                    return Err(format!("{ctx}: '{n}' is neither a part nor a group with parts"));
+                }
+                names.extend(g);
+            }
+        }
+        names.dedup();
+        if names.len() > 300 {
+            return Err(format!("{ctx}: at most 300 bodies, got {}", names.len()));
+        }
+        let mpu = self.scene.unit.meters_per_unit();
+        let mut p = SimParams::default();
+        let num = |k: &str| -> Result<Option<f64>, String> { kw.get(k).map(|v| v.as_num(ctx)).transpose() };
+        if let Some(v) = num("duration")? {
+            p.duration = v;
+        }
+        if let Some(v) = num("fps")? {
+            p.fps = v;
+        }
+        if let Some(v) = num("delay")? {
+            p.delay = v;
+        }
+        if let Some(v) = num("bounce")? {
+            p.bounce = v;
+        }
+        if let Some(v) = num("friction")? {
+            p.friction = v;
+        }
+        if let Some(v) = num("shrink")? {
+            p.shrink = v;
+        }
+        if let Some(v) = num("spin")? {
+            p.spin = v.max(0.0);
+        }
+        if let Some(v) = num("seed")? {
+            if !(v >= 0.0 && v.fract() == 0.0) {
+                return Err(format!("{ctx}: seed must be a whole number >= 0"));
+            }
+            p.seed = v as u64;
+        }
+        // Gravity is given in m/s² and turned into model units.
+        p.gravity = num("gravity")?.unwrap_or(9.81) / mpu;
+        p.ground = num("ground")?;
+        p.clip = match kw.get("clip") {
+            Some(v) => v.as_str(ctx)?.trim().to_string(),
+            None => "physics".into(),
+        };
+        let mode = kw
+            .get("mode")
+            .or_else(|| kw.get("start"))
+            .map(|v| v.as_str(ctx))
+            .transpose()?
+            .unwrap_or("drop")
+            .to_ascii_lowercase();
+        let mut bodies = Vec::new();
+        let mut bb = sculta_core::math::Aabb::empty();
+        for n in &names {
+            if self.scene.animations().iter().any(|t| &t.target == n) || self.scene.is_rig_attached(n) {
+                return Err(format!("{ctx}: '{n}' is already animated or on a rig"));
+            }
+            let m = self.scene.get_part(n).map_err(|e| format!("{ctx}: {e}"))?;
+            let a = m.aabb();
+            bb.include(a.min);
+            bb.include(a.max);
+            bodies.push(BodyInput { name: n.clone(), mesh: (**m).clone() });
+        }
+        p.start = match mode.as_str() {
+            "drop" | "caer" | "fall" => Start::Drop,
+            "crumble" | "derrumbar" | "collapse" => Start::Crumble,
+            "explode" | "explotar" | "explosion" => {
+                let center = match kw.get("center") {
+                    Some(v) => v.as_vec3(ctx)?,
+                    None => bb.center(),
+                };
+                // force= in m/s at the centre.
+                let force = num("force")?.unwrap_or(4.0) / mpu;
+                Start::Explode { center, force }
+            }
+            other => return Err(format!("{ctx}: mode must be drop, crumble or explode, got '{other}'")),
+        };
+        if !matches!(p.start, Start::Explode { .. }) && (kw.contains_key("force") || kw.contains_key("center")) {
+            return Err(format!("{ctx}: force= and center= go with mode=\"explode\""));
+        }
+        if let Some(v) = kw.get("colliders") {
+            let list: Vec<String> = match v {
+                Val::List(items) => items.iter().map(|v| v.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+                v => vec![v.as_str(ctx)?.to_string()],
+            };
+            for c in list {
+                if names.contains(&c) {
+                    return Err(format!("{ctx}: '{c}' is both a body and a collider"));
+                }
+                let m = self.scene.get_part(&c).map_err(|e| format!("{ctx}: colliders: {e}"))?;
+                p.statics.push(StaticBox(m.aabb()));
+            }
+        }
+        let r = simulate(&bodies, &p).map_err(|e| format!("{ctx}: {e}"))?;
+        for (name, com) in &r.pivots {
+            let mut m = (**self.scene.get_part(name).map_err(|e| format!("{ctx}: {e}"))?).clone();
+            m.pivot = Some(sculta_core::Pivot::Point(com.to_array()));
+            self.scene.set_part(name.clone(), m).map_err(|e| self.map_scene_err(ctx, e))?;
+        }
+        let n = r.tracks.len();
+        for t in r.tracks {
+            self.scene.set_animation(t).map_err(|e| format!("{ctx}: {e}"))?;
+        }
+        self.scene.push_note(format!(
+            "simulate '{}': {} bodies, {:.2} s at {} fps in clip '{}'{}",
+            names_in.join(", "),
+            names.len(),
+            p.duration,
+            p.fps,
+            p.clip,
+            if r.moving_at_end > 0 {
+                format!("; {} still moving at the end (give a longer duration= to let them settle)", r.moving_at_end)
+            } else {
+                String::new()
+            }
+        ));
+        Ok(Val::Num(n as f64))
     }
 
     /// `scatter(_rock, on="ground", count=40, seed=3, ...)`: GPU-instanced copies of a mesh spread

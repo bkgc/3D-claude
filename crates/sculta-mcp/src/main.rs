@@ -118,7 +118,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "game"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "game", "physics"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -165,6 +165,48 @@ fn tools_schema() -> Value {
                     "seed": { "type": "integer" },
                     "size": { "type": "integer", "description": "Map px." },
                     "tile": { "type": "number", "description": "Metres per repeat (Blender bump)." }
+                },
+                "required": ["action"]
+            }
+        },
+        {
+            "name": "vfx",
+            "description": "2D effect sprite sheets for particles (Unity Texture Sheet Animation, Godot, Unreal SubUV). list: effects. make: draw one; returns the sheet inline, writes out.png + out.json when out is given.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "make"] },
+                    "color": { "type": "string", "description": "#RRGGBB hue for the effect." },
+                    "effect": { "type": "string", "description": "explosion|smoke|fire|hit|magic|dust|slash|lightning" },
+                    "fps": { "type": "number" },
+                    "frames": { "type": "integer", "description": "4..64" },
+                    "out": { "type": "string", "description": "File prefix." },
+                    "seed": { "type": "integer" },
+                    "size": { "type": "integer", "description": "Frame px, 32..512." }
+                },
+                "required": ["action"]
+            }
+        },
+        {
+            "name": "sprites",
+            "description": "Render the session scene (all parts and rigs, with their animation clips) into a 2D sprite sheet: one row per direction around the model (8 = S, SW, W, NW, N, NE, E, SE), one column per animation frame, same scale in every frame. clips: list clip names. make: inline PNG, plus PNG + JSON (grid, fps, pivot) at out prefix.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["clips", "make"] },
+                    "clip": { "type": "string", "description": "Animation clip (default: first)." },
+                    "colors": { "type": "integer", "description": "Palette size 2..=256." },
+                    "directions": { "type": "integer", "description": "1..=16 (default 8)." },
+                    "elevation": { "type": "number", "description": "Camera degrees above horizon 0..=89 (default 30)." },
+                    "fps": { "type": "number" },
+                    "frames": { "type": "integer", "description": "Per direction 1..=64 (default 8)." },
+                    "loop": { "type": "boolean", "description": "Clip loops (default true)." },
+                    "out": { "type": "string", "description": "File prefix for .png and .json." },
+                    "outline": { "type": "string", "description": "#RRGGBB outline." },
+                    "pixel": { "type": "boolean", "description": "Pixel-art look." },
+                    "shading": { "type": "string", "enum": ["soft", "toon", "flat"] },
+                    "size": { "type": "integer", "description": "Frame px 16..=1024 (default 128)." },
+                    "turn": { "type": "number", "description": "Turn the model (degrees)." }
                 },
                 "required": ["action"]
             }
@@ -498,6 +540,8 @@ const TOOL_ARGUMENTS: &[(&str, &[&str])] = &[
     ("tx", &["action", "tag"]),
     ("export", &["part", "path", "paths", "scene", "size", "view"]),
     ("shader", &["action", "graph", "out", "seed", "size", "tile"]),
+    ("vfx", &["action", "color", "effect", "fps", "frames", "out", "seed", "size"]),
+    ("sprites", &["action", "clip", "colors", "directions", "elevation", "fps", "frames", "loop", "out", "outline", "pixel", "shading", "size", "turn"]),
 ];
 
 /// Refuse an argument the tool does not declare, so a typo (`stirct`) or an option the tool
@@ -622,8 +666,10 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
             export_paths(scene, &paths, options, Vec::new())
         }
         "shader" => shader_tool(args),
+        "vfx" => vfx_tool(args),
+        "sprites" => sprites_tool(scene, args),
         other => Err(format!(
-            "ERR: unknown tool '{other}' (valid: eval, inspect, tx, export, shader)"
+            "ERR: unknown tool '{other}' (valid: eval, inspect, tx, export, shader, sprites)"
         )),
     }
 }
@@ -646,6 +692,82 @@ fn shader_graph_text(graph: &str) -> Result<String, String> {
         "ERR: shader: '{graph}' is not a preset, a JSON graph or a .json file (presets: {})",
         presets::names().join(", ")
     ))
+}
+
+fn sprites_tool(scene: &Scene, args: &Value) -> Result<ToolOk, String> {
+    use sculta_core::sprites::{self, Model, Shading, SpriteParams};
+    let action = opt_str(args, "action")?.ok_or("ERR: sprites: missing 'action'")?;
+    let whole = |key: &str| opt_arg(args, key, "a whole number", |v| v.as_u64().map(|n| n as usize));
+    let number = |key: &str| opt_arg(args, key, "a number", |v| v.as_f64().filter(|x| x.is_finite()));
+    let glb = scene.export_scene_glb_bytes(true).map_err(|e| format!("ERR: sprites: {e}"))?;
+    let model = Model::from_glb(&glb).map_err(|e| format!("ERR: sprites: {e}"))?;
+    match action {
+        "clips" => {
+            let clips = model.clips();
+            Ok(ToolOk::text(if clips.is_empty() {
+                "no animation clips".to_string()
+            } else {
+                clips.iter().map(|(n, d)| format!("{n}: {d:.2} s")).collect::<Vec<_>>().join("\n")
+            }))
+        }
+        "make" => {
+            let defaults = SpriteParams::default();
+            let outline = match opt_str(args, "outline")? {
+                Some(c) => Some(hex_rgb(c).ok_or_else(|| format!("ERR: sprites: outline must be #RRGGBB, got '{c}'"))?),
+                None => None,
+            };
+            let shading = match opt_str(args, "shading")? {
+                Some(s) => Shading::parse(s).map_err(|e| format!("ERR: sprites: {e}"))?,
+                None => defaults.shading,
+            };
+            let params = SpriteParams {
+                directions: whole("directions")?.unwrap_or(defaults.directions),
+                frames: whole("frames")?,
+                size: whole("size")?.unwrap_or(defaults.size),
+                clip: opt_str(args, "clip")?.map(str::to_string),
+                elevation: number("elevation")?.unwrap_or(defaults.elevation),
+                turn: number("turn")?.unwrap_or(defaults.turn),
+                shading,
+                outline,
+                pixel: opt_bool(args, "pixel")?.unwrap_or(false),
+                colors: whole("colors")?,
+                fps: number("fps")?,
+                looping: opt_bool(args, "loop")?.unwrap_or(true),
+            };
+            let sheet = sprites::render_model(&model, &params).map_err(|e| format!("ERR: sprites: {e}"))?;
+            let png = sheet.png();
+            let mut lines = vec![format!(
+                "OK sprite sheet {}x{} px: {} directions ({}) x {} frames of {} px{}",
+                sheet.width(),
+                sheet.height(),
+                sheet.rows,
+                sheet.directions.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(" "),
+                sheet.columns,
+                sheet.frame_size,
+                sheet.clip.as_ref().map(|c| format!(", clip '{c}' at {:.1} fps", sheet.fps)).unwrap_or_default()
+            )];
+            if let Some(prefix) = opt_str(args, "out")? {
+                let (png_path, json_path) = (format!("{prefix}.png"), format!("{prefix}.json"));
+                let name = Path::new(&png_path).file_name().and_then(|s| s.to_str()).unwrap_or("sprites.png").to_string();
+                write_out(&png_path, &png)?;
+                write_out(&json_path, sheet.json(&name).as_bytes())?;
+                lines.push(format!("wrote '{png_path}' and '{json_path}'"));
+            }
+            lines.extend(sheet.notes.iter().map(|n| format!("NOTE: {n}")));
+            Ok(ToolOk::with_pngs(lines.join("\n"), vec![png]))
+        }
+        other => Err(format!("ERR: sprites: unknown action '{other}' (clips, make)")),
+    }
+}
+
+/// `#RRGGBB` as bytes.
+fn hex_rgb(text: &str) -> Option<[u8; 3]> {
+    let t = text.trim().trim_start_matches('#');
+    if t.len() != 6 || !t.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let b = |i: usize| u8::from_str_radix(&t[i..i + 2], 16).ok();
+    Some([b(0)?, b(2)?, b(4)?])
 }
 
 fn write_out(path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -729,6 +851,73 @@ fn shader_tool(args: &Value) -> Result<ToolOk, String> {
             "ERR: shader: unknown action '{other}' (valid: list, reference, print, preview, bake, blender)"
         )),
     }
+}
+
+fn vfx_tool(args: &Value) -> Result<ToolOk, String> {
+    use sculta_core::vfx::{self, Effect, FlipbookParams};
+    let action = opt_str(args, "action")?.ok_or("ERR: vfx: missing 'action'")?;
+    match action {
+        "list" => Ok(ToolOk::text(
+            vfx::list().iter().map(|(en, es, d)| format!("{en} ({es}): {d}")).collect::<Vec<_>>().join("\n"),
+        )),
+        "make" => {
+            let name = opt_str(args, "effect")?.ok_or("ERR: vfx: make needs 'effect'")?;
+            let effect = Effect::from_name(name)
+                .ok_or_else(|| format!("ERR: vfx: unknown effect '{name}' (effects: {})", vfx::names().join(", ")))?;
+            let mut p = FlipbookParams::new(effect);
+            if let Some(n) = opt_arg(args, "frames", "a whole number in 4..=64", |v| v.as_u64().map(|n| n as usize))? {
+                p.frames = n;
+            }
+            if let Some(n) = opt_arg(args, "size", "a whole number in 32..=512", |v| v.as_u64().map(|n| n as usize))? {
+                p.size = n;
+            }
+            if let Some(n) = opt_arg(args, "seed", "a whole number >= 0", |v| v.as_u64())? {
+                p.seed = n;
+            }
+            if let Some(n) = opt_arg(args, "fps", "a number in (0, 240]", |v| v.as_f64())? {
+                p.fps = n as f32;
+            }
+            if let Some(c) = opt_str(args, "color")? {
+                p.color = Some(hex_color(c).ok_or_else(|| format!("ERR: vfx: color '{c}' is not #RRGGBB"))?);
+            }
+            let fb = vfx::make(&p).map_err(|e| format!("ERR: vfx: {e}"))?;
+            let png = fb.png();
+            let mut text = format!(
+                "OK vfx '{}': {} frames in a {}x{} grid, {} px each, {} fps, {}, blend {}",
+                effect.name(),
+                fb.frames,
+                fb.columns,
+                fb.rows,
+                fb.frame_size,
+                fb.fps,
+                if effect.looping() { "loop" } else { "one shot" },
+                effect.blend().as_str()
+            );
+            if let Some(prefix) = opt_str(args, "out")? {
+                let prefix = prefix.strip_suffix(".png").unwrap_or(prefix);
+                let (png_path, json_path) = (format!("{prefix}.png"), format!("{prefix}.json"));
+                let sheet = Path::new(&png_path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                write_out(&png_path, &png)?;
+                write_out(&json_path, fb.json(&sheet).as_bytes())?;
+                text.push_str(&format!(", wrote '{png_path}' and '{json_path}'"));
+            }
+            Ok(ToolOk::with_pngs(text, vec![png]))
+        }
+        other => Err(format!("ERR: vfx: unknown action '{other}' (valid: list, make)")),
+    }
+}
+
+/// `#rrggbb` (sRGB) to linear RGB.
+fn hex_color(s: &str) -> Option<[f32; 3]> {
+    let hex = s.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let ch = |i: usize| {
+        let v = u8::from_str_radix(&hex[i..i + 2], 16).ok()? as f32 / 255.0;
+        Some(if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) })
+    };
+    Some([ch(0)?, ch(2)?, ch(4)?])
 }
 
 fn tool_call_content(res: ToolCallResult) -> (Vec<Value>, bool) {
@@ -1169,7 +1358,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "game"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "game", "physics"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 
@@ -1334,10 +1523,64 @@ mod tests {
             ("inspect", json!({ "topic": "uv" })),
             ("tx", json!({ "action": "checkpoint", "tag": "t" })),
             ("shader", json!({ "action": "blender", "graph": "wood", "out": tmp.join("w.py"), "seed": 2, "size": 16, "tile": 1.5 })),
+            ("vfx", json!({ "action": "make", "effect": "fuego", "color": "#33ccff", "fps": 30, "frames": 4, "out": tmp.join("fx/fuego"), "seed": 2, "size": 32 })),
+            ("eval", json!({ "code": "animate(\"d\", preset=\"spin\", axis=z, duration=1, clip=\"girar\")" })),
+            ("sprites", json!({ "action": "make", "clip": "girar", "colors": 8, "directions": 2, "elevation": 20, "fps": 8, "frames": 2, "loop": false, "out": tmp.join("spr"), "outline": "#101018", "pixel": true, "shading": "toon", "size": 16, "turn": 10 })),
         ] {
             let r = handle_tool_call(&mut scene, tool, &args);
             assert!(!r.is_error, "{tool} {args}: {}", r.text);
         }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn vfx_tool_lists_and_draws_sprite_sheets() {
+        let mut scene = Scene::new();
+        let tmp = std::env::temp_dir().join(format!("sculta-mcp-vfx-{}", std::process::id()));
+        let list = handle_tool_call(&mut scene, "vfx", &json!({ "action": "list" }));
+        assert!(!list.is_error && list.text.contains("explosion (explosion)") && list.text.contains("fire (fuego)"), "{}", list.text);
+
+        let r = handle_tool_call(&mut scene, "vfx", &json!({ "action": "make", "effect": "magia", "frames": 9, "size": 32 }));
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.contains("3x3 grid") && r.text.contains("blend additive"), "{}", r.text);
+        assert_eq!(r.png_blocks.len(), 1);
+        assert!(r.png_blocks[0].starts_with(b"\x89PNG"));
+
+        let prefix = tmp.join("fx/humo");
+        let r = handle_tool_call(&mut scene, "vfx", &json!({ "action": "make", "effect": "smoke", "frames": 4, "size": 32, "out": prefix }));
+        assert!(!r.is_error, "{}", r.text);
+        let meta = std::fs::read_to_string(tmp.join("fx/humo.json")).unwrap();
+        assert!(meta.contains("\"sheet\": \"humo.png\"") && meta.contains("\"loop\": true"), "{meta}");
+        assert!(tmp.join("fx/humo.png").is_file());
+
+        let bad = handle_tool_call(&mut scene, "vfx", &json!({ "action": "make", "effect": "nieve" }));
+        assert!(bad.is_error && bad.text.contains("unknown effect 'nieve'"), "{}", bad.text);
+        let bad = handle_tool_call(&mut scene, "vfx", &json!({ "action": "make", "effect": "fire", "frames": 200 }));
+        assert!(bad.is_error && bad.text.contains("frames"), "{}", bad.text);
+        let bad = handle_tool_call(&mut scene, "vfx", &json!({ "action": "make", "effect": "fire", "color": "red" }));
+        assert!(bad.is_error && bad.text.contains("#RRGGBB"), "{}", bad.text);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn sprites_tool_lists_clips_and_renders_the_scene() {
+        let mut scene = Scene::new();
+        let tmp = std::env::temp_dir().join(format!("sculta-mcp-sprites-{}", std::process::id()));
+        let empty = handle_tool_call(&mut scene, "sprites", &json!({ "action": "make" }));
+        assert!(empty.is_error, "{}", empty.text);
+        let code = "c = box(1, 1, 2) | pivot(\"center\")\nanimate(\"c\", preset=\"spin\", axis=z, duration=1, clip=\"girar\")";
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code }));
+        assert!(!r.is_error, "{}", r.text);
+        let clips = handle_tool_call(&mut scene, "sprites", &json!({ "action": "clips" }));
+        assert!(clips.text.contains("girar"), "{}", clips.text);
+        let prefix = tmp.join("caja");
+        let made = handle_tool_call(&mut scene, "sprites", &json!({ "action": "make", "directions": 4, "frames": 3, "size": 32, "out": prefix }));
+        assert!(!made.is_error, "{}", made.text);
+        assert!(made.text.contains("4 directions (S W N E) x 3 frames"), "{}", made.text);
+        assert_eq!(made.png_blocks.len(), 1);
+        assert!(tmp.join("caja.png").is_file() && tmp.join("caja.json").is_file());
+        let bad = handle_tool_call(&mut scene, "sprites", &json!({ "action": "make", "outline": "rojo" }));
+        assert!(bad.is_error && bad.text.contains("outline"), "{}", bad.text);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -1618,7 +1861,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["deform", "curves", "uv", "remesh", "scene", "game"];
+        let topics = ["deform", "curves", "uv", "remesh", "scene", "game", "physics"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {
