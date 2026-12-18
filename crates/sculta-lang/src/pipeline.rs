@@ -1482,8 +1482,7 @@ impl<'a> Parser<'a> {
         Ok(Val::Num((self.scene.part_names().len() - before) as f64))
     }
 
-    /// `rig(...)`, `rig_clips(...)`, `rig_clip(...)`, `rig_attach(...)`, `rig_paint(...)`,
-    /// `rig_shape(...)`, `rig_info(...)` and `rig_character(...)`: skinned characters.
+    /// `fluid(...)` / `fluido(...)`: a liquid simulated and baked into its own rig.
     fn eval_fluid(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
         use sculta_core::fluid::{self, FluidKind, FluidSpec, Liquid, Quality};
         let name = pos
@@ -1584,6 +1583,8 @@ impl<'a> Parser<'a> {
         Ok(Val::Bool(true))
     }
 
+    /// `rig(...)`, `rig_clips(...)`, `rig_clip(...)`, `rig_attach(...)`, `rig_paint(...)`,
+    /// `rig_shape(...)`, `rig_info(...)` and `rig_character(...)`: skinned characters.
     fn eval_rig_call(
         &mut self,
         fname: &str,
