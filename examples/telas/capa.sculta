@@ -1,0 +1,18 @@
+# Capa sobre un personaje de KayKit: se simula una vez por clip y queda horneada en huesos.
+# Corre desde esta carpeta:
+#   sculta eval --no-strict --scene capa.sculta -o capa.glb
+
+rig_character("heroe", hair="casco", weapon="espada", shirt=(0.55, 0.58, 0.62),
+              pants=(0.25, 0.22, 0.2), metal=(0.75, 0.77, 0.8))
+rig_clips("heroe", "../kaykit_personajes/assets/Rig_Medium_General.glb", only=["Idle_A", "Throw", "PickUp"])
+
+# Un "correr" sencillo con claves: los clips con correr/run llevan viento de frente,
+# porque en el juego el personaje avanza aunque el clip corra en el sitio.
+rig_clip("heroe", "correr", bone="upperleg.l", times=[0, 0.2, 0.4], rot=[(-45, 0, 0), (40, 0, 0), (-45, 0, 0)], base="stand")
+rig_clip("heroe", "correr", bone="upperleg.r", times=[0, 0.2, 0.4], rot=[(40, 0, 0), (-45, 0, 0), (40, 0, 0)])
+rig_clip("heroe", "correr", bone="lowerleg.l", times=[0, 0.1, 0.2, 0.3, 0.4], rot=[(60, 0, 0), (20, 0, 0), (10, 0, 0), (80, 0, 0), (60, 0, 0)])
+rig_clip("heroe", "correr", bone="lowerleg.r", times=[0, 0.1, 0.2, 0.3, 0.4], rot=[(10, 0, 0), (80, 0, 0), (60, 0, 0), (20, 0, 0), (10, 0, 0)])
+rig_clip("heroe", "correr", bone="spine", times=[0, 0.4], rot=[(-12, 0, 0), (-12, 0, 0)])
+
+# La capa cuelga del pecho y choca con el cuerpo armado por rig_character.
+cloth("capa", "capa", on="heroe", color=(0.6, 0.08, 0.12), stiffness=0.25)

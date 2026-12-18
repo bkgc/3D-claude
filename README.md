@@ -325,6 +325,104 @@ Guía: [docs/how-to/juegos.md](docs/how-to/juegos.md).
 Ejemplos: [examples/juegos/](examples/juegos/) (claro del bosque para Unity, mazmorra, nivel de
 plataformas para Godot y props para Unreal).
 
+### Destrucción con físicas
+
+`fracture()` parte una pieza en trozos y `simulate()` calcula cómo caen, rebotan y chocan, y lo
+guarda como un clip de animación del `.glb`. El juego solo reproduce el clip, sin calcular
+físicas, así que sirve igual en móvil y en PC.
+
+```text
+fracture("torre", pieces=24, seed=7, impact=(0.7, 0, 1.6), inside=(0.82, 0.74, 0.62))
+simulate("torre", mode="explode", center=(1.1, 0, 1.5), force=6, clip="romper", shrink=0.5)
+simulate(["caja_1", "barril"], mode="drop", colliders=["mesa"], clip="caer")
+```
+
+![Torre que explota en trozos](docs/images/fisicas/torre.gif)
+
+![Cajas que caen sobre una mesa](docs/images/fisicas/cajas.gif)
+
+Guía: [docs/how-to/fisicas.md](docs/how-to/fisicas.md).
+Ejemplos: [examples/fisicas/](examples/fisicas/) (torre destruible y cajas que caen).
+
+### Efectos en hojas de sprites
+
+`sculta vfx` dibuja explosiones, humo, fuego, impactos, magia, polvo, cortes y rayos como hojas
+de sprites con transparencia, listas para las partículas de Unity, Godot o Unreal. Cada hoja
+trae un `.json` con columnas, filas, fps, bucle y modo de mezcla.
+
+```bash
+sculta vfx explosion --frames 16 --size 128 -o fx/explosion
+sculta vfx fuego --color "#3fa9ff" -o fx/fuego_azul        # fuego mágico azul
+sculta vfx --list
+```
+
+![Explosión, fuego, magia, rayo, humo, impacto, polvo y corte](docs/images/vfx/efectos.gif)
+
+En Unity, el script [examples/vfx/unity/Sculta3DClaudeVfx.cs](examples/vfx/unity/Sculta3DClaudeVfx.cs)
+crea el material y el sistema de partículas desde la hoja con un clic.
+
+Guía: [docs/how-to/efectos-vfx.md](docs/how-to/efectos-vfx.md).
+
+### Modelos 3D a sprites
+
+`sculta sprites` dibuja un personaje u objeto 3D con su animación desde 1 a 16 direcciones, en
+una sola hoja para juegos 2D o isométricos. La cámara es la misma en todos los cuadros, así que el
+sprite no cambia de tamaño y los pies caen en el mismo píxel. Sirve con escenas `.sculta` y con
+cualquier `.glb` con esqueleto.
+
+```bash
+sculta sprites --clip walk --dirs 8 --frames 8 --size 128 -o sprites/caballero examples/characters/caballero.sculta
+sculta sprites --pixel --size 48 --colors 16 --outline "#1b1726" -o sprites/mago examples/characters/mago.sculta
+sculta sprites --list-clips personaje.glb
+```
+
+![Caballero caminando en 8 direcciones](docs/images/sprites/caballero_8_direcciones.gif)
+
+![El mismo cuadro en estilo suave, toon y pixel art](docs/images/sprites/estilos.png)
+
+El `.json` de cada hoja trae columnas, filas, fps, el nombre de cada dirección y el pivote. En
+Unity, [examples/sprites/unity/Sculta3DClaudeSprites.cs](examples/sprites/unity/Sculta3DClaudeSprites.cs)
+corta la hoja y crea un clip por dirección con su Animator.
+
+Guía: [docs/how-to/sprites-3d.md](docs/how-to/sprites-3d.md).
+
+### Mallas de efectos y disolución
+
+Tajos de espada, ondas, rayos, auras, escudos, tornados y portales como mallas delgadas con UV para
+mover texturas, bordes que se desvanecen y un material que brilla. Con shaders de efectos y de
+disolución para Unity (URP) y Godot 4.
+
+```text
+tajo = effect("slash", radius=1.3, arc=200, color="#bfe9ff", strength=3, at=(0, 0, 1.1))
+onda = efecto("onda", radius=1.4, at=(0, -0.9, 0.02))
+animate("onda", times=[0.1, 0.45], scale=[(0.1, 0.1, 1), (1.3, 1.3, 1)], clip="ataque")
+```
+
+![Las 8 mallas de efectos](docs/images/efectos/mallas.gif)
+
+![Personaje que se disuelve](docs/images/efectos/disolucion.gif)
+
+Guía: [docs/how-to/mallas-efectos.md](docs/how-to/mallas-efectos.md).
+Ejemplos: [examples/efectos/](examples/efectos/) (catálogo, espadazo y hechizos).
+
+### Telas y cuerdas: banderas, capas y puentes
+
+Banderas, estandartes, capas y cuerdas que se mueven con el viento y con el personaje. La tela se
+simula una vez y queda guardada en huesos, así que el motor solo reproduce una animación, también
+en móvil. Una capa se simula en cada clip del personaje y choca con su cuerpo.
+
+```text
+cloth("bandera", "bandera", at=(0.05, 0, 3.95), stripes=[(0.85, 0.1, 0.12), (0.95, 0.8, 0.1), (0.1, 0.5, 0.22)])
+cloth("capa", "capa", on="heroe", color=(0.6, 0.08, 0.12))
+```
+
+![Bandera, estandarte y cuerda](docs/images/telas/bandera.gif)
+
+![Capa sobre un personaje](docs/images/telas/capa.gif)
+
+Guía: [docs/how-to/telas-y-cuerdas.md](docs/how-to/telas-y-cuerdas.md).
+Ejemplos: [examples/telas/](examples/telas/) (bandera, estandarte, puente de cuerda y capa).
+
 ### Rebote en personajes: sombreros, pelo y colas
 
 Sombreros, melenas, crestas, orejas y colas que se quedan atrás cuando el personaje se mueve, se

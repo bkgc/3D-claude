@@ -181,7 +181,7 @@ add(b,at=) cut(b,at=) intersect(b) boolean("union"|"difference"|"intersect",b,at
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|seam|between(a,b)|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,tangents,decimate,vcolor,shader) remesh(remesh,bisect,load) scene(group,inst,decal_anchor,animate,character) game(lightmap_uv,bake_ao,bake_normal,lods,collider,scatter)"#;
+Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,tangents,decimate,vcolor,shader) remesh(remesh,bisect,load) scene(group,inst,decal_anchor,animate,character) game(lightmap_uv,bake_ao,bake_normal,lods,collider,scatter) physics(fracture,simulate)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -217,6 +217,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "rig_paint" => Some("rig_paint(\"hero\", mesh=\"all\", color=(r,g,b), texture=true|false, metallic=, roughness=, hide=false)"),
         "rig_shape" => Some("rig_shape(\"hero\", \"head\", 1.5)"),
         "rig_info" => Some("rig_info(\"hero\")"),
+        "cloth" | "tela" => Some("cloth(\"cape\", \"flag\"|\"banner\"|\"cape\"|\"rope\", on=\"hero\", bone=, at=, turn=, width=, height=, radius=, cols=, rows=, detail=3, color=, stripes=[...], texture=\"img.png\", wind=(x,y,z), gust=0.5, stiffness=0.2, damping=0.15, duration=2, clip=\"wind\", offset=, end=, collide=true, run_wind=true, clips=[...])"),
         "jiggle" | "rebote" => Some("jiggle(\"hero\", \"sombrero\", parts=[\"hat\"], bone=, pivot=\"auto\"|\"top\"|(x,y,z), bones=[...], stiffness=0.5, damping=0.3, amount=1, max_angle=50, clips=[...])"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
         "lightmap_uv" => Some("lightmap_uv(angle=66, margin=0.02)"),
@@ -224,6 +225,8 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "bake_normal" | "bake_normals" => Some("bake_normal(high_mesh_or_\"part\", size=1024, cage=)"),
         "lods" => Some("lods(\"part\", [0.5, 0.25])"),
         "collider" => Some("collider(\"part\", \"box\"|\"sphere\"|\"convex\"|\"mesh\", naming=\"unity\"|\"godot\"|\"unreal\", max_verts=64, ratio=0.25, name=)"),
+        "fracture" => Some("fracture(\"part\", pieces=12, seed=1, impact=(x,y,z), inside=(r,g,b), name=)"),
+        "simulate" => Some("simulate(\"part\"|\"group\"|[...], mode=\"drop\"|\"crumble\"|\"explode\", center=, force=4, duration=3, fps=30, delay=0, bounce=0.25, friction=0.6, gravity=9.81, ground=, colliders=[...], shrink=0, spin=0.5, seed=1, clip=)"),
         "scatter" => Some("scatter(_mesh, on=\"part\", count=50, seed=1, faces=, min_dist=0, align=0..1, spin=true, scale=(min,max), max_slope=deg, sink=0, name=, group=)"),
         _ => None,
     }
@@ -291,10 +294,17 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `lods(\"rock\", [0.5, 0.25])` — after the part is finished: it becomes rock_LOD0 plus decimated rock_LOD1, rock_LOD2 inside group \"rock\" (the names Unity and Unreal use for LOD groups); UVs and lightmap UVs carry over so baked maps still fit\n\
              - `collider(\"crate\", \"box\"|\"sphere\"|\"convex\"|\"mesh\", naming=\"unity\"|\"godot\"|\"unreal\", max_verts=64, ratio=0.25)` — adds a simple collision part named crate_collider_box (unity), crate-colonly / -convcolonly (Godot import suffixes) or UBX_/USP_/UCX_crate (Unreal). convex = hull capped at max_verts (Unity convex limit 255); mesh = decimated copy for static level geometry\n\
              - `scatter(_pebble, on=\"ground\", faces=\"top\", count=60, seed=4, min_dist=0.5, align=0..1, spin=true, scale=(0.6,1.6), max_slope=25, sink=0.02, name=, group=)` — GPU-instanced copies spread over a part's surface, area-weighted and repeatable per seed\n\
+             - `effect(\"slash\"|\"ring\"|\"beam\"|\"cone\"|\"aura\"|\"dome\"|\"tornado\"|\"portal\", radius=1, height=, width=, arc=160, twist=1, segments=, color=(r,g,b), strength=2, fade=0.25, alpha=1, at=, rot=, z0=)` (Spanish `efecto(\"tajo\"|\"onda\"|\"rayo\"|\"cono\"|\"aura\"|\"escudo\"|\"tornado\"|\"portal\")`) — thin VFX mesh: UV u runs along the shape (wraps 0..1 on closed shapes), v across it, vertex alpha fades the edges (`fade=`) and is 0 on the back sheet; material efecto_<name> is emissive, alpha-blended and double-sided. Its pivot is its `at=` point, so animate(...) spins and grows it in place. `examples/efectos/unity` has URP shaders (scrolling noise, dissolve) and a dissolve component\n\
+             - `cloth(\"capa\", \"cape\"|\"flag\"|\"banner\"|\"rope\", on=\"hero\", bone=, width=, height=, color=, stripes=[...], texture=, wind=(x,y,z) m/s, gust=0.5, stiffness=0.2, damping=0.15, collide=true, run_wind=true, clips=[...])` (Spanish `tela(\"capa\"|\"bandera\"|\"estandarte\"|\"cuerda\")`) — cloth and ropes simulated once and baked into bones: each particle is a bone, the mesh is skinned to them. With on= it rides a rig()/rig_character() character, is simulated on each of its clips (walk/run clips get head wind) and collides with its body; it re-simulates when clips or parts change. Without on= it is its own character with a looping clip (`at=`, `turn=`, `duration=2`, `clip=\"wind\"`; rope `end=(dx,dy,dz)` holds both ends)\n\
              - `jiggle(\"hero\", \"sombrero\", parts=[\"hat\"], pivot=\"auto\"|\"top\"|\"bottom\"|\"center\"|(x,y,z), stiffness=0.5, damping=0.3, amount=1, max_angle=50, clips=[...])` or `jiggle(\"dragon\", \"cola\", bones=[\"tail1\", \"tail2\"])` (Spanish `rebote`) — spring bones for hats, hair, crests, ears and tails: they lag behind the bone they hang from, overshoot and settle. parts= gives the parts (\"hat\" finds rig_character's \"hero_hat\") a new bone at the pivot, a child of the bone they ride (or bone=); bones= springs existing bones on top of their keys, root to tip. Simulated once per clip and baked into rotation keys (loops close), again whenever clips or parts change; stiffness 0 floppy to 1 tight, damping 0 keeps swinging to 1 settles at once\n\
              - `examples/juegos/unity/Sculta3DClaudeSetup.cs` (Unity editor menu) turns the _LODn groups into LODGroup components and the _collider_* parts into hidden colliders"
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, game)")),
+        "physics" | "fisicas" | "física" | "fisica" | "destruction" => Ok(
+            "Sculta-Pipe // Physics baked into animation clips (plays back in any engine, no physics cost at run time):\n\
+             - `fracture(\"vase\", pieces=12, seed=1, impact=(x,y,z), inside=(r,g,b))` — splits a closed part into Voronoi pieces vase_00, vase_01, ... in group \"vase\" (Blender Cell Fracture). impact= crowds smaller pieces near a point; inside= colours the new cut faces. Returns the list of piece names\n\
+             - `simulate(\"vase\", mode=\"explode\", center=(x,y,z), force=4, duration=3, fps=30, clip=\"break\")` — rigid-body physics on parts, a group (all its parts) or a list, baked as move/rot keys every frame into one clip. mode= drop (fall), crumble (small random nudge) or explode (push from center= at force= m/s). Collides with the floor (ground= height, default the lowest point) and with the boxes of colliders=[\"table\"]; bounce= 0..1, friction=, gravity= m/s², delay= seconds still before moving, spin= random turns/s, shrink= seconds to scale each piece away at the end (debris that disappears), seed=. Each body's pivot moves to its centre of mass. Bodies collide with each other as spheres, so pieces pile up roughly, not exactly"
+        ),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, game, physics)")),
     }
 }
 
