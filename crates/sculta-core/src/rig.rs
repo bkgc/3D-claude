@@ -598,7 +598,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 impl Rig {
-    fn empty(name: &str) -> Self {
+    pub(crate) fn empty(name: &str) -> Self {
         Self {
             name: name.to_string(),
             bones: Vec::new(),

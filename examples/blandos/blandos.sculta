@@ -1,0 +1,20 @@
+# Cuerpos blandos horneados: una gelatina que cae en una mesa y rebota, un slime que tiembla
+# y recibe un golpe, y un flan para móvil. Cada pieza sale como un personaje con un hueso por
+# partícula y un clip por movimiento; en Unity o Godot basta con darle Play a la animación.
+#
+#   sculta eval --scene examples/blandos/blandos.sculta -o blandos.glb
+
+suelo = cyl(2.6, 0.05, segs=64, z0=-0.05) | color(0.24, 0.25, 0.31)
+
+# 1. Una gelatina que cae girando sobre una mesa, se aplasta y rebota; luego un golpe de lado.
+mesa = box(0.9, 0.9, 0.5, at=(-1.1, 0, 0.25)) | color(0.55, 0.4, 0.28)
+gelatina = box(0.36, 0.36, 0.36, at=(-1.1, 0, 0.68)) | color(0.9, 0.15, 0.25)
+blando("gelatina", ["caer", "golpe"], stiffness=0.35, height=0.7, spin=(0, 90, 0), collide=["mesa"])
+
+# 2. Un slime redondo que tiembla en reposo (en bucle) y se sacude con un golpe.
+slime = sphere(0.32, at=(0.3, 0, 0.32)) | color(0.35, 0.85, 0.3)
+blando("slime", ["temblar", "golpe"], stiffness=0.25, damping=0.1, push=(3, 0, 0))
+
+# 3. Un flan para móvil: menos huesos y dos pesos por vértice.
+flan = cyl(0.25, 0.3, segs=32, at=(1.4, 0, 0)) | color(0.95, 0.72, 0.3)
+blando("flan", "temblar", quality="movil", stiffness=0.3)

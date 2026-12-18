@@ -325,6 +325,22 @@ Guía: [docs/how-to/juegos.md](docs/how-to/juegos.md).
 Ejemplos: [examples/juegos/](examples/juegos/) (claro del bosque para Unity, mazmorra, nivel de
 plataformas para Godot y props para Unreal).
 
+### Cuerpos blandos: gelatina, slime y goma
+
+Cualquier pieza se puede volver blanda: se rellena de partículas, se simula cómo cae, se aplasta,
+rebota o tiembla, y se guarda como un personaje con huesos y un clip por movimiento. Sirve en PC y
+en móvil, porque el motor solo reproduce la animación.
+
+```text
+gelatina = box(0.36, 0.36, 0.36, at=(0, 0, 0.68)) | color(0.9, 0.15, 0.25)
+blando("gelatina", ["caer", "golpe", "temblar"], stiffness=0.35, height=0.7)
+```
+
+![Una gelatina que cae en una mesa, un slime con un golpe y un flan para móvil](docs/images/blandos/blandos.gif)
+
+Guía: [docs/how-to/cuerpos-blandos.md](docs/how-to/cuerpos-blandos.md).
+Ejemplo: [examples/blandos/](examples/blandos/) (gelatina que cae en una mesa, slime y flan para móvil).
+
 Todos los ejemplos, con imágenes y comandos: [examples/README.md](examples/README.md).
 
 ### Desde Claude

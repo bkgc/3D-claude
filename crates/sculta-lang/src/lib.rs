@@ -217,6 +217,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "rig_paint" => Some("rig_paint(\"hero\", mesh=\"all\", color=(r,g,b), texture=true|false, metallic=, roughness=, hide=false)"),
         "rig_shape" => Some("rig_shape(\"hero\", \"head\", 1.5)"),
         "rig_info" => Some("rig_info(\"hero\")"),
+        "soft_body" | "blando" => Some("blando(\"gel\", \"caer\"|\"golpe\"|\"temblar\"|[...], quality=\"pc\"|\"movil\", stiffness=0.4, damping=0.15, bounce=0.35, friction=0.6, height=1, velocity=(x,y,z), spin=(x,y,z), push=(x,y,z), amount=1, duration=, fps=30, floor=0|false, resolution=, collide=[\"part\"])"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
         "lightmap_uv" => Some("lightmap_uv(angle=66, margin=0.02)"),
         "bake_ao" => Some("bake_ao(size=512, samples=64, distance=, with=[\"part\", mesh, ...], uv=0|1)"),
@@ -290,6 +291,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `lods(\"rock\", [0.5, 0.25])` — after the part is finished: it becomes rock_LOD0 plus decimated rock_LOD1, rock_LOD2 inside group \"rock\" (the names Unity and Unreal use for LOD groups); UVs and lightmap UVs carry over so baked maps still fit\n\
              - `collider(\"crate\", \"box\"|\"sphere\"|\"convex\"|\"mesh\", naming=\"unity\"|\"godot\"|\"unreal\", max_verts=64, ratio=0.25)` — adds a simple collision part named crate_collider_box (unity), crate-colonly / -convcolonly (Godot import suffixes) or UBX_/USP_/UCX_crate (Unreal). convex = hull capped at max_verts (Unity convex limit 255); mesh = decimated copy for static level geometry\n\
              - `scatter(_pebble, on=\"ground\", faces=\"top\", count=60, seed=4, min_dist=0.5, align=0..1, spin=true, scale=(0.6,1.6), max_slope=25, sink=0.02, name=, group=)` — GPU-instanced copies spread over a part's surface, area-weighted and repeatable per seed\n\
+             - `soft_body(\"gel\", [\"drop\", \"hit\", \"wobble\"], quality=\"pc\"|\"movil\", stiffness=0..1, damping=0..1, bounce=0..1, height=, velocity=, spin=, push=, amount=, collide=[\"mesa\"])` (Spanish `blando`, motions caer/golpe/temblar) — turns a finished part into a jelly: its inside is filled with particles held together by shape matching, simulated (drop falls from height= metres and bounces once; hit and wobble keep the base stuck and loop) and baked into a rig with the same name, one bone per particle and one clip per motion. pc = about 6 particles along the longest side and 4 weights per vertex; movil = 4 and 2 weights. Material colours carry over; textures and vertex colours don't\n\
              - `examples/juegos/unity/Sculta3DClaudeSetup.cs` (Unity editor menu) turns the _LODn groups into LODGroup components and the _collider_* parts into hidden colliders"
         ),
         other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, game)")),
