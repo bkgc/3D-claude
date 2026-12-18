@@ -671,6 +671,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "rig_shape" => 3,
         "rig_info" | "rig_character" => 1,
         "cloth" | "tela" => 2,
+        "jiggle" | "rebote" => 2,
         "smooth" => 3,
         "flat" => 1,
         "between" => 2,
@@ -820,6 +821,8 @@ const CALL_NAMES: &[&str] = &[
     "rig_info",
     "cloth",
     "tela",
+    "jiggle",
+    "rebote",
     "inst",
     "instance",
     "lods",
@@ -1033,6 +1036,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "name", "kind", "on", "rig", "bone", "at", "turn", "width", "height", "length", "radius", "cols", "rows",
             "detail", "color", "stripes", "texture", "wind", "gust", "stiffness", "damping", "duration", "clip",
             "offset", "end", "collide", "run_wind", "clips",
+        ],
+        "jiggle" | "rebote" => &[
+            "name", "on", "rig", "parts", "part", "bone", "pivot", "bones", "stiffness", "damping", "amount", "max_angle",
+            "clips",
         ],
         "inst" | "instance" => &[
             "part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent",
@@ -1514,6 +1521,17 @@ impl<'a> Parser<'a> {
         out
     }
 
+    /// Vertices (world, model units) of the parts a character's jiggles move, plus `extra` parts.
+    fn jiggle_verts(&self, r: &sculta_core::rig::Rig, extra: &[String]) -> sculta_core::jiggle::PartVerts {
+        let mut out = sculta_core::jiggle::PartVerts::new();
+        for p in r.jiggles.iter().flat_map(|j| &j.parts).chain(extra) {
+            if let Ok(m) = self.scene.get_part(p) {
+                out.insert(p.clone(), m.verts.clone());
+            }
+        }
+        out
+    }
+
     /// Simulate a character's cloth again after its clips, shape or parts changed.
     fn refresh_cloths(&self, r: &mut sculta_core::rig::Rig, ctx: &str) -> Result<(), String> {
         if r.cloths.is_empty() {
@@ -1645,6 +1663,92 @@ impl<'a> Parser<'a> {
         Ok(Val::Bool(true))
     }
 
+    /// Simulate a character's jiggles again after its clips or parts changed.
+    fn refresh_jiggles(&self, r: &mut sculta_core::rig::Rig, ctx: &str) -> Result<(), String> {
+        if r.jiggles.is_empty() {
+            return Ok(());
+        }
+        let verts = self.jiggle_verts(r, &[]);
+        sculta_core::jiggle::refresh(r, &verts, self.scene.unit.meters_per_unit()).map_err(|e| format!("{ctx}: jiggle: {e}"))
+    }
+
+    /// `jiggle("hero", "sombrero", parts=["hat"])` or `jiggle("dragon", "cola", bones=["tail1", "tail2"])`.
+    fn eval_jiggle(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::jiggle::{self, JiggleSpec, Pivot};
+        let rig_name = pos
+            .first()
+            .or_else(|| kw.get("on"))
+            .or_else(|| kw.get("rig"))
+            .ok_or(format!("{ctx}: say which character, e.g. jiggle(\"hero\", \"sombrero\", parts=[\"hat\"])"))?
+            .as_str(ctx)?
+            .trim()
+            .to_string();
+        let Some(r) = self.scene.rig(&rig_name) else {
+            return Err(if self.scene.group_paths().contains(&rig_name) {
+                format!("{ctx}: '{rig_name}' is a character() made of groups; jiggle rides skinned characters, so make it with rig_character(\"{rig_name}\") or rig(\"{rig_name}\")")
+            } else {
+                format!("{ctx}: no character '{rig_name}' yet; make it with rig_character(\"{rig_name}\") or rig(\"{rig_name}\") first")
+            });
+        };
+        let mut r = r.clone();
+        let list = |v: &Val| -> Result<Vec<String>, String> {
+            match v {
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(|s| s.trim().to_string())).collect(),
+                other => Ok(vec![other.as_str(ctx)?.trim().to_string()]),
+            }
+        };
+        let mut parts = match kw.get("parts").or_else(|| kw.get("part")) {
+            Some(v) => list(v)?,
+            None => Vec::new(),
+        };
+        // rig_character names its parts "<character>_<piece>": "hat" finds "hero_hat".
+        for p in &mut parts {
+            if self.scene.get_part(p).is_err() {
+                let long = format!("{rig_name}_{p}");
+                if self.scene.get_part(&long).is_ok() {
+                    *p = long;
+                }
+            }
+        }
+        let bones = match kw.get("bones") {
+            Some(v) => list(v)?,
+            None => Vec::new(),
+        };
+        let name = match pos.get(1).or_else(|| kw.get("name")) {
+            Some(v) => v.as_str(ctx)?.trim().to_string(),
+            None => {
+                let base = parts.first().or(bones.first()).cloned().unwrap_or_default();
+                let base = base.strip_prefix(&format!("{rig_name}_")).unwrap_or(&base).to_string();
+                let clean: String = base.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                format!("{clean}_jiggle")
+            }
+        };
+        let mut s = JiggleSpec::new(&name);
+        s.parts = parts;
+        s.bones = bones;
+        s.bone = kw.get("bone").map(|v| v.as_str(ctx).map(|x| x.trim().to_string())).transpose()?;
+        if let Some(v) = kw.get("pivot") {
+            s.pivot = match v {
+                Val::Str(w) => Pivot::parse(w).ok_or(format!("{ctx}: pivot= is {}", Pivot::WORDS))?,
+                other => Pivot::Point(other.as_vec3(ctx)?),
+            };
+        }
+        for (k, slot) in [("stiffness", &mut s.stiffness), ("damping", &mut s.damping), ("amount", &mut s.amount), ("max_angle", &mut s.max_angle)] {
+            if let Some(v) = kw.get(k) {
+                *slot = v.as_num(ctx)?;
+            }
+        }
+        if let Some(v) = kw.get("clips") {
+            s.clips = Some(list(v)?);
+        }
+        let extra = s.parts.clone();
+        let verts = self.jiggle_verts(&r, &extra);
+        let note = jiggle::attach(&mut r, s, &verts, self.scene.unit.meters_per_unit()).map_err(|e| format!("{ctx}: {e}"))?;
+        self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+        self.scene.push_note(note);
+        Ok(Val::Bool(true))
+    }
+
     fn eval_rig_call(
         &mut self,
         fname: &str,
@@ -1745,12 +1849,19 @@ impl<'a> Parser<'a> {
                 // A character made again keeps the parts already on its bones.
                 if let Some(old) = self.scene.rig(&name) {
                     for a in &old.attachments {
-                        let bone_name = &old.bones[a.bone].name;
+                        // Parts a jiggle moved onto its own bone go back to the bone they rode.
+                        let bone_name = sculta_core::jiggle::home_of(old, &a.part).unwrap_or(&old.bones[a.bone].name);
                         if let Ok(b) = r.bone(bone_name) {
                             r.attachments.push(rig::Attachment { part: a.part.clone(), bone: b });
                         }
                     }
+                    // Its jiggles carry over and are simulated again on the new skeleton.
+                    r.jiggles = old.jiggles.clone();
+                    for j in &mut r.jiggles {
+                        j.reset();
+                    }
                 }
+                self.refresh_jiggles(&mut r, ctx)?;
                 let (nb, nm, nc) = (r.bones.len(), r.meshes.len(), r.clips.len());
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 self.scene.push_note(format!("rig '{name}': {nb} bones, {nm} meshes, {nc} clips"));
@@ -1770,6 +1881,7 @@ impl<'a> Parser<'a> {
                 let bytes = self.scene.read_binary_asset(&f).map_err(|e| format!("{ctx}: {e}"))?;
                 let added = r.add_clips_from_glb(&bytes, only.as_deref()).map_err(|e| format!("{ctx}: '{f}': {e}"))?;
                 self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 self.scene.push_note(format!("rig '{name}': added clips {}", added.join(", ")));
                 Ok(Val::Num(added.len() as f64))
@@ -1795,7 +1907,8 @@ impl<'a> Parser<'a> {
                         made.push(r.add_preset(p, clip.as_deref(), mpu).map_err(|e| format!("{ctx}: {e}"))?);
                     }
                     self.refresh_cloths(&mut r, ctx)?;
-                self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
+                    self.refresh_jiggles(&mut r, ctx)?;
+                    self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                     self.scene.push_note(format!("rig '{name}': clips {}", made.join(", ")));
                     return Ok(Val::Num(made.len() as f64));
                 }
@@ -1846,6 +1959,7 @@ impl<'a> Parser<'a> {
                     r.key_clip(&clip, base, BoneKeys { bone, times, rot, mv, ease }, mpu).map_err(|e| format!("{ctx}: {e}"))?;
                 }
                 self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Bool(true))
             }
@@ -1869,6 +1983,7 @@ impl<'a> Parser<'a> {
                     r.attachments.push(rig::Attachment { part: p.clone(), bone });
                 }
                 self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Num(parts.len() as f64))
             }
@@ -1885,6 +2000,7 @@ impl<'a> Parser<'a> {
                     r.paint(&mesh, color, texture, metallic, roughness).map_err(|e| format!("{ctx}: {e}"))?
                 };
                 self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Num(n as f64))
             }
@@ -1901,6 +2017,7 @@ impl<'a> Parser<'a> {
                 }
                 r.shape_meshes(bone, scale);
                 self.refresh_cloths(&mut r, ctx)?;
+                self.refresh_jiggles(&mut r, ctx)?;
                 self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(Val::Bool(true))
             }
@@ -3432,6 +3549,7 @@ impl<'a> Parser<'a> {
                 return self.eval_rig_call(name, &pos, &kw, &ctx)
             }
             "cloth" | "tela" => return self.eval_cloth(&pos, &kw, &ctx),
+            "jiggle" | "rebote" => return self.eval_jiggle(&pos, &kw, &ctx),
             "group" => {
                 let path = pos
                     .first()

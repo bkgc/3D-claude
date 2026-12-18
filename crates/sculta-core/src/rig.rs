@@ -207,6 +207,8 @@ pub struct Rig {
     /// Cloth and ropes simulated on this rig's clips (see [`crate::cloth`]); they are simulated
     /// again whenever the clips or the body change.
     pub cloths: Vec<crate::cloth::ClothSpec>,
+    /// Springy bones (hair, hats, ears, tails); simulated again when clips or parts change.
+    pub jiggles: Vec<crate::jiggle::JiggleSpec>,
 }
 
 // --- math -------------------------------------------------------------------------------------
@@ -615,6 +617,7 @@ impl Rig {
             turn: 0.0,
             size: 1.0,
             cloths: Vec::new(),
+            jiggles: Vec::new(),
         }
     }
 

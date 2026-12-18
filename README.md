@@ -423,6 +423,22 @@ cloth("capa", "capa", on="heroe", color=(0.6, 0.08, 0.12))
 Guía: [docs/how-to/telas-y-cuerdas.md](docs/how-to/telas-y-cuerdas.md).
 Ejemplos: [examples/telas/](examples/telas/) (bandera, estandarte, puente de cuerda y capa).
 
+### Rebote en personajes: sombreros, pelo y colas
+
+Sombreros, melenas, crestas, orejas y colas que se quedan atrás cuando el personaje se mueve, se
+pasan y vuelven a su sitio. El resorte se simula una vez por clip y queda guardado en claves de
+rotación, así que el motor solo reproduce una animación, también en móvil.
+
+```text
+rebote("mago", "sombrero", parts=["hat", "hat_brim"], stiffness=0.35, damping=0.2)
+rebote("dragon", "cola", bones=["tail1", "tail2", "tail3"])
+```
+
+![Sombrero, pelo y cresta con rebote](docs/images/rebote/rebote.gif)
+
+Guía: [docs/how-to/rebote-en-personajes.md](docs/how-to/rebote-en-personajes.md).
+Ejemplo: [examples/rebote/](examples/rebote/) (mago con sombrero, melena y guardia con cresta).
+
 Todos los ejemplos, con imágenes y comandos: [examples/README.md](examples/README.md).
 
 ### Desde Claude

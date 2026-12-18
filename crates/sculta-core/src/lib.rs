@@ -15,6 +15,7 @@ pub mod atlas;
 pub mod animation;
 pub mod character;
 pub mod cloth;
+pub mod jiggle;
 pub mod boolean;
 #[doc(hidden)]
 pub mod bvh4;
