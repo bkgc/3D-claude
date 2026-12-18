@@ -363,6 +363,29 @@ crea el material y el sistema de partículas desde la hoja con un clic.
 
 Guía: [docs/how-to/efectos-vfx.md](docs/how-to/efectos-vfx.md).
 
+### Modelos 3D a sprites
+
+`sculta sprites` dibuja un personaje u objeto 3D con su animación desde 1 a 16 direcciones, en
+una sola hoja para juegos 2D o isométricos. La cámara es la misma en todos los cuadros, así que el
+sprite no cambia de tamaño y los pies caen en el mismo píxel. Sirve con escenas `.sculta` y con
+cualquier `.glb` con esqueleto.
+
+```bash
+sculta sprites --clip walk --dirs 8 --frames 8 --size 128 -o sprites/caballero examples/characters/caballero.sculta
+sculta sprites --pixel --size 48 --colors 16 --outline "#1b1726" -o sprites/mago examples/characters/mago.sculta
+sculta sprites --list-clips personaje.glb
+```
+
+![Caballero caminando en 8 direcciones](docs/images/sprites/caballero_8_direcciones.gif)
+
+![El mismo cuadro en estilo suave, toon y pixel art](docs/images/sprites/estilos.png)
+
+El `.json` de cada hoja trae columnas, filas, fps, el nombre de cada dirección y el pivote. En
+Unity, [examples/sprites/unity/Sculta3DClaudeSprites.cs](examples/sprites/unity/Sculta3DClaudeSprites.cs)
+corta la hoja y crea un clip por dirección con su Animator.
+
+Guía: [docs/how-to/sprites-3d.md](docs/how-to/sprites-3d.md).
+
 Todos los ejemplos, con imágenes y comandos: [examples/README.md](examples/README.md).
 
 ### Desde Claude

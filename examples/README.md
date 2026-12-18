@@ -53,6 +53,21 @@ sculta eval --scene examples/fisicas/torre_destruible.sculta -o torre.glb
 sculta vfx magia --color "#3ddc84" -o fx/magia_verde
 ```
 
+## Modelos 3D a sprites
+
+[examples/sprites/](sprites/) · Guía: [sprites-3d.md](../docs/how-to/sprites-3d.md)
+
+![Hoja del lobo corriendo](../docs/images/sprites/hoja_lobo.png)
+
+| Archivo | Qué es |
+|---|---|
+| `hacer_sprites.sh` | Caballero, lobo y mago en 8 o 4 direcciones (suave, toon y pixel art), molino y cofre. |
+| `unity/Sculta3DClaudeSprites.cs` | Menú de Unity que corta la hoja y crea un clip y un Animator por dirección. |
+
+```sh
+sculta sprites --clip run --shading toon --outline "#1b1726" --size 96 -o sprites/lobo examples/characters/lobo.sculta
+```
+
 ## Materiales y shaders procedurales
 
 [examples/shaders/](shaders/) · 24 presets (madera, mármol, ladrillos, oro, lava, vidrio...) que se
