@@ -1,0 +1,24 @@
+# Rebote en personajes: sombrero, pelo largo y cresta de casco que se retrasan, se pasan y se asientan.
+# Se simula una vez por clip y queda horneado en claves de rotación: el motor solo reproduce la animación.
+# Corre desde esta carpeta:
+#   sculta eval --no-strict --scene rebote.sculta -o rebote.glb
+
+clips = "../kaykit_personajes/assets/Rig_Medium_General.glb"
+
+# Mago: el sombrero recibe un hueso propio en su base y se bambolea.
+rig_character("mago", hair="mago", at=(-1.6, 0, 0), shirt=(0.3, 0.25, 0.6), hair_color=(0.35, 0.2, 0.6))
+rig_clips("mago", clips, only=["Idle_A", "Hit_A"])
+rig_clip("mago", preset="bailar")
+rebote("mago", "sombrero", parts=["hat", "hat_brim"], stiffness=0.35, damping=0.2)
+
+# Pelo largo: gira desde arriba de la nuca, más suelto.
+rig_character("melena", hair="largo", shirt=(0.75, 0.45, 0.2), hair_color=(0.55, 0.3, 0.12))
+rig_clips("melena", clips, only=["Idle_A", "Hit_A"])
+rig_clip("melena", preset="bailar")
+rebote("melena", "pelo", parts=["hair_back"], pivot="arriba", stiffness=0.35, damping=0.3, max_angle=25)
+
+# Casco con cresta: rígida y rápida, con un toque exagerado.
+rig_character("guardia", hair="casco", at=(1.6, 0, 0), shirt=(0.6, 0.1, 0.12), metal=(0.75, 0.77, 0.8))
+rig_clips("guardia", clips, only=["Idle_A", "Hit_A"])
+rig_clip("guardia", preset="bailar")
+rebote("guardia", "cresta", parts=["helmet_crest"], stiffness=0.7, damping=0.3, amount=1.5)
