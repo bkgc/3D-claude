@@ -66,6 +66,21 @@ cd examples/kaykit_personajes
 sculta eval --no-strict --scene maniqui.sculta -o maniqui.glb
 ```
 
+## Fluidos
+
+[examples/fluidos/](fluidos/) · Guía: [fluidos.md](../docs/how-to/fluidos.md)
+
+![Agua en un vaso, una ola contra una roca y miel para móvil](../docs/images/fluidos/fluidos.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `fluidos.sculta` | Un chorro de agua que llena un vaso y una ola que choca con una roca (calidad PC), y una bola de miel que cae en un plato (calidad móvil). |
+
+```sh
+cd examples/fluidos
+sculta eval --no-strict --scene fluidos.sculta -o fluidos.glb
+```
+
 ## Modelos FBX y paletas de color
 
 [examples/kaykit/](kaykit/) · Muebles de KayKit cargados desde FBX: variantes de color con otra

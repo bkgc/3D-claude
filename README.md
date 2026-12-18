@@ -325,6 +325,22 @@ Guía: [docs/how-to/juegos.md](docs/how-to/juegos.md).
 Ejemplos: [examples/juegos/](examples/juegos/) (claro del bosque para Unity, mazmorra, nivel de
 plataformas para Godot y props para Unreal).
 
+### Fluidos: agua, miel, lava y baba
+
+Líquidos que caen, chocan con las piezas de la escena y se esparcen. La simulación se hace una vez
+y se guarda como un clip: en PC sale una superficie lisa por frame y en móvil una gotita por
+hueso, mucho más ligera.
+
+```text
+fluido("agua", "chorro", at=(0, 0, 1.3), velocity=(0, 0, -1.2), emit=1.0, collide=["vaso"])
+fluido("miel", "bola", liquid="miel", quality="movil", at=(2, 0, 1), radius=0.2)
+```
+
+![Agua en un vaso, una ola contra una roca y miel para móvil](docs/images/fluidos/fluidos.gif)
+
+Guía: [docs/how-to/fluidos.md](docs/how-to/fluidos.md).
+Ejemplo: [examples/fluidos/](examples/fluidos/) (agua en un vaso, ola contra una roca y miel para móvil).
+
 Todos los ejemplos, con imágenes y comandos: [examples/README.md](examples/README.md).
 
 ### Desde Claude

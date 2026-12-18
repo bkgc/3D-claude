@@ -598,7 +598,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 impl Rig {
-    fn empty(name: &str) -> Self {
+    pub(crate) fn empty(name: &str) -> Self {
         Self {
             name: name.to_string(),
             bones: Vec::new(),
@@ -1981,7 +1981,11 @@ pub fn add_glb_rigs(glb: &[u8], rigs: &[&Rig], mpu: f64, yup: bool) -> Result<Ve
                 let tex = arr_push(json, "textures", json!({"source": image_idx[t], "sampler": s}));
                 pbr["baseColorTexture"] = json!({"index": tex});
             }
-            mat_idx.push(arr_push(json, "materials", json!({"name": m.name, "pbrMetallicRoughness": pbr})));
+            let mut mat = json!({"name": m.name, "pbrMetallicRoughness": pbr});
+            if m.color[3] < 0.999 {
+                mat["alphaMode"] = json!("BLEND");
+            }
+            mat_idx.push(arr_push(json, "materials", mat));
         }
         for m in &rig.meshes {
             if m.pos.is_empty() || m.idx.is_empty() {

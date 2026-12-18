@@ -217,6 +217,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "rig_paint" => Some("rig_paint(\"hero\", mesh=\"all\", color=(r,g,b), texture=true|false, metallic=, roughness=, hide=false)"),
         "rig_shape" => Some("rig_shape(\"hero\", \"head\", 1.5)"),
         "rig_info" => Some("rig_info(\"hero\")"),
+        "fluid" | "fluido" => Some("fluid(\"agua\", \"stream\"|\"block\"|\"ball\", liquid=\"water\"|\"honey\"|\"lava\"|\"slime\", quality=\"pc\"|\"movil\", at=(x,y,z), velocity=(x,y,z), width=0.12, size=(x,y,z), radius=0.25, emit=1, duration=2.5, particle=, viscosity=, color=, opacity=, floor=0|false, fps=30, detail=1, max_particles=, collide=[\"part\"])"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
         "lightmap_uv" => Some("lightmap_uv(angle=66, margin=0.02)"),
         "bake_ao" => Some("bake_ao(size=512, samples=64, distance=, with=[\"part\", mesh, ...], uv=0|1)"),
@@ -290,6 +291,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `lods(\"rock\", [0.5, 0.25])` — after the part is finished: it becomes rock_LOD0 plus decimated rock_LOD1, rock_LOD2 inside group \"rock\" (the names Unity and Unreal use for LOD groups); UVs and lightmap UVs carry over so baked maps still fit\n\
              - `collider(\"crate\", \"box\"|\"sphere\"|\"convex\"|\"mesh\", naming=\"unity\"|\"godot\"|\"unreal\", max_verts=64, ratio=0.25)` — adds a simple collision part named crate_collider_box (unity), crate-colonly / -convcolonly (Godot import suffixes) or UBX_/USP_/UCX_crate (Unreal). convex = hull capped at max_verts (Unity convex limit 255); mesh = decimated copy for static level geometry\n\
              - `scatter(_pebble, on=\"ground\", faces=\"top\", count=60, seed=4, min_dist=0.5, align=0..1, spin=true, scale=(0.6,1.6), max_slope=25, sink=0.02, name=, group=)` — GPU-instanced copies spread over a part's surface, area-weighted and repeatable per seed\n\
+             - `fluid(\"agua\", \"stream\"|\"block\"|\"ball\", liquid=\"water\"|\"honey\"|\"lava\"|\"slime\", quality=\"pc\"|\"movil\", at=, velocity=(m/s), width=, size=, radius=, emit=, duration=2.5, collide=[\"vaso\"], floor=0|false)` (Spanish `fluido`, kinds chorro/bloque/bola, liquids agua/miel/lava/baba) — a liquid simulated with position-based fluids (gravity, floor, scene parts as obstacles; sizes and speeds in metres) and baked into its own skinned rig with one clip. quality=\"pc\" bakes a smooth surface mesh per frame (each frame on its own bone, Step scale keys show one at a time; up to 6000 particles); quality=\"movil\" bakes one small blob per particle bone (up to 400). One-shot: the clip plays the pour once\n\
              - `examples/juegos/unity/Sculta3DClaudeSetup.cs` (Unity editor menu) turns the _LODn groups into LODGroup components and the _collider_* parts into hidden colliders"
         ),
         other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, game)")),
