@@ -669,6 +669,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "character" => 2,
         "rig" | "rig_clips" | "rig_clip" | "rig_attach" | "rig_paint" => 2,
         "rig_shape" => 3,
+        "fluid" | "fluido" => 2,
         "rig_info" | "rig_character" => 1,
         "cloth" | "tela" => 2,
         "jiggle" | "rebote" => 2,
@@ -823,6 +824,8 @@ const CALL_NAMES: &[&str] = &[
     "tela",
     "jiggle",
     "rebote",
+    "fluid",
+    "fluido",
     "inst",
     "instance",
     "lods",
@@ -1040,6 +1043,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "jiggle" | "rebote" => &[
             "name", "on", "rig", "parts", "part", "bone", "pivot", "bones", "stiffness", "damping", "amount", "max_angle",
             "clips",
+        ],
+        "fluid" | "fluido" => &[
+            "name", "kind", "liquid", "quality", "at", "velocity", "width", "size", "radius", "emit", "duration", "particle",
+            "viscosity", "color", "opacity", "floor", "fps", "detail", "max_particles", "collide",
         ],
         "inst" | "instance" => &[
             "part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent",
@@ -1506,8 +1513,107 @@ impl<'a> Parser<'a> {
         Ok(Val::Num((self.scene.part_names().len() - before) as f64))
     }
 
-    /// `rig(...)`, `rig_clips(...)`, `rig_clip(...)`, `rig_attach(...)`, `rig_paint(...)`,
-    /// `rig_shape(...)`, `rig_info(...)` and `rig_character(...)`: skinned characters.
+    /// `fluid(...)` / `fluido(...)`: a liquid simulated and baked into its own rig.
+    fn eval_fluid(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::fluid::{self, FluidKind, FluidSpec, Liquid, Quality};
+        let name = pos
+            .first()
+            .or_else(|| kw.get("name"))
+            .ok_or(format!("{ctx}: missing liquid name, e.g. fluido(\"agua\", \"chorro\", at=(0, 0, 1.5))"))?
+            .as_str(ctx)?
+            .trim()
+            .to_string();
+        let kinds = || FluidKind::ALL.iter().map(|k| format!("{}/{}", k.name(), k.spanish())).collect::<Vec<_>>().join(", ");
+        let kind_s = kw
+            .get("kind")
+            .or_else(|| pos.get(1))
+            .ok_or(format!("{ctx}: give the kind of liquid ({})", kinds()))?
+            .as_str(ctx)?;
+        let kind = FluidKind::parse(kind_s).ok_or(format!("{ctx}: unknown liquid kind '{kind_s}' (kinds: {})", kinds()))?;
+        if self.scene.rig(&name).is_some() {
+            return Err(format!("{ctx}: '{name}' already names a character or effect; give the liquid another name"));
+        }
+        let mpu = self.scene.unit.meters_per_unit();
+        let num = |k: &str| kw.get(k).map(|v| v.as_num(ctx)).transpose();
+        let mut s = FluidSpec::new(&name, kind);
+        if let Some(v) = kw.get("liquid") {
+            let l = v.as_str(ctx)?;
+            s.liquid = Liquid::parse(l).ok_or(format!(
+                "{ctx}: unknown liquid '{l}' (liquids: {})",
+                Liquid::ALL.iter().map(|x| format!("{}/{}", x.name(), x.spanish())).collect::<Vec<_>>().join(", ")
+            ))?;
+        }
+        if let Some(v) = kw.get("quality") {
+            let q = v.as_str(ctx)?;
+            s.quality = Quality::parse(q).ok_or(format!("{ctx}: quality= is \"pc\" (smooth surface) or \"movil\" (one blob per particle), got '{q}'"))?;
+        }
+        if let Some(v) = kw.get("at") {
+            s.at = v.as_vec3(ctx)?;
+        }
+        if let Some(v) = kw.get("velocity") {
+            s.velocity = v.as_vec3(ctx)?;
+        }
+        if let Some(v) = kw.get("size") {
+            s.size = match v {
+                Val::Num(_) => {
+                    let x = v.as_num(ctx)?;
+                    Vec3::new(x, x, x)
+                }
+                _ => v.as_vec3(ctx)?,
+            };
+        }
+        for (k, slot) in [("width", &mut s.width), ("radius", &mut s.radius), ("emit", &mut s.emit), ("duration", &mut s.duration), ("detail", &mut s.detail)] {
+            if let Some(x) = num(k)? {
+                *slot = x;
+            }
+        }
+        s.particle = num("particle")?;
+        s.viscosity = num("viscosity")?;
+        s.color = kw.get("color").map(|v| v.as_color3(ctx)).transpose()?;
+        s.opacity = num("opacity")?.map(|x| x as f32);
+        if let Some(v) = kw.get("floor") {
+            s.floor = match v {
+                Val::Bool(false) => None,
+                Val::Bool(true) => Some(0.0),
+                _ => Some(v.as_num(ctx)?),
+            };
+        }
+        if let Some(x) = num("fps")? {
+            if !(x.is_finite() && x.fract() == 0.0 && (1.0..=1000.0).contains(&x)) {
+                return Err(format!("{ctx}: fps= must be a whole number"));
+            }
+            s.fps = x as u32;
+        }
+        if let Some(x) = num("max_particles")? {
+            if !(x.is_finite() && x.fract() == 0.0 && x >= 1.0) {
+                return Err(format!("{ctx}: max_particles= must be a whole number"));
+            }
+            s.max_particles = Some(x as usize);
+        }
+        let mut tris = Vec::new();
+        if let Some(v) = kw.get("collide") {
+            let names: Vec<String> = match v {
+                Val::Str(x) => vec![x.trim().to_string()],
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(|x| x.trim().to_string())).collect::<Result<_, _>>()?,
+                _ => return Err(format!("{ctx}: collide= is a part name or a list of part names, e.g. collide=[\"vaso\", \"mesa\"]")),
+            };
+            for n in names {
+                let mesh = self.scene.get_part(&n).map_err(|e| format!("{ctx}: collide=: {e}"))?.triangulated();
+                for f in &mesh.faces {
+                    if f.verts.len() == 3 {
+                        tris.push([mesh.verts[f.verts[0]], mesh.verts[f.verts[1]], mesh.verts[f.verts[2]]]);
+                    }
+                }
+            }
+        }
+        let (rig, notes) = fluid::bake(&s, &tris, mpu).map_err(|e| format!("{ctx}: {e}"))?;
+        self.scene.set_rig(rig).map_err(|e| format!("{ctx}: {e}"))?;
+        for n in notes {
+            self.scene.push_note(n);
+        }
+        Ok(Val::Bool(true))
+    }
+
     /// Points of the scene parts riding a character's bones (world, model units), so cloth
     /// collides with the body that `rig_character` builds out of parts.
     fn cloth_body(&self, r: &sculta_core::rig::Rig) -> Vec<(usize, Vec3)> {
@@ -1749,6 +1855,8 @@ impl<'a> Parser<'a> {
         Ok(Val::Bool(true))
     }
 
+    /// `rig(...)`, `rig_clips(...)`, `rig_clip(...)`, `rig_attach(...)`, `rig_paint(...)`,
+    /// `rig_shape(...)`, `rig_info(...)` and `rig_character(...)`: skinned characters.
     fn eval_rig_call(
         &mut self,
         fname: &str,
@@ -3550,6 +3658,7 @@ impl<'a> Parser<'a> {
             }
             "cloth" | "tela" => return self.eval_cloth(&pos, &kw, &ctx),
             "jiggle" | "rebote" => return self.eval_jiggle(&pos, &kw, &ctx),
+            "fluid" | "fluido" => return self.eval_fluid(&pos, &kw, &ctx),
             "group" => {
                 let path = pos
                     .first()

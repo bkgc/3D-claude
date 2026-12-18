@@ -27,6 +27,7 @@ pub mod export;
 pub mod export_opts;
 pub mod fbx;
 pub mod features;
+pub mod fluid;
 pub mod fs_roots;
 pub mod gamedev;
 pub mod bake;

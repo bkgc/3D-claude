@@ -1,0 +1,19 @@
+# Fluidos horneados: agua que se vierte en un vaso, una ola que choca con una roca y una bola
+# de miel para móvil. Cada líquido sale como un personaje con huesos y un clip que se
+# reproduce una vez; en Unity o Godot basta con darle Play a la animación.
+#
+#   sculta eval --scene examples/fluidos/fluidos.sculta -o fluidos.glb
+
+suelo = cyl(3.4, 0.05, segs=64, z0=-0.05) | color(0.24, 0.25, 0.31)
+
+# 1. Agua que cae de un grifo y llena un vaso (calidad PC: superficie lisa por frame).
+vaso = cyl(0.16, 0.32, segs=32) | cut(cyl(0.135, 0.6, segs=32, z0=0.03)) | color(0.81, 0.89, 0.92)
+fluido("agua", "chorro", at=(0, 0, 1.3), velocity=(0, 0, -1.2), width=0.12, emit=1.0, duration=3, fps=24, collide=["vaso"])
+
+# 2. Un bloque de agua que se suelta como una ola y choca contra una roca.
+roca = box(0.35, 0.9, 0.4, at=(-1.2, 0, 0.2)) | color(0.48, 0.42, 0.35)
+fluido("ola", "bloque", at=(-2.3, 0, 0), size=(0.5, 0.7, 0.6), velocity=(1.2, 0, 0), duration=2.5, fps=20, detail=0.8, collide=["roca"])
+
+# 3. Una bola de miel que cae en un plato (calidad móvil: una gota por hueso, muy ligera).
+plato = cyl(0.45, 0.04, segs=32, at=(2.2, 0, 0)) | color(0.94, 0.91, 0.85)
+fluido("miel", "bola", liquid="miel", quality="movil", at=(2.2, 0, 1.0), radius=0.2, particle=0.035, duration=3, collide=["plato"])
