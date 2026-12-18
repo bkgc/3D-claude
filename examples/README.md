@@ -179,6 +179,21 @@ cd examples/fluidos
 sculta eval --no-strict --scene fluidos.sculta -o fluidos.glb
 ```
 
+## Cuerpos blandos
+
+[examples/blandos/](blandos/) · Guía: [cuerpos-blandos.md](../docs/how-to/cuerpos-blandos.md)
+
+![Una gelatina que cae en una mesa, un slime con un golpe y un flan para móvil](../docs/images/blandos/blandos.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `blandos.sculta` | Una gelatina que cae girando sobre una mesa y rebota, un slime que tiembla en bucle y recibe un golpe (calidad PC), y un flan que tiembla (calidad móvil). |
+
+```sh
+cd examples/blandos
+sculta eval --no-strict --scene blandos.sculta -o blandos.glb
+```
+
 ## Modelos FBX y paletas de color
 
 [examples/kaykit/](kaykit/) · Muebles de KayKit cargados desde FBX: variantes de color con otra

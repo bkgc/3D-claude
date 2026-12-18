@@ -668,6 +668,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "animate" => 1,
         "character" => 2,
         "rig" | "rig_clips" | "rig_clip" | "rig_attach" | "rig_paint" => 2,
+        "soft_body" | "blando" => 2,
         "rig_shape" => 3,
         "fluid" | "fluido" => 2,
         "rig_info" | "rig_character" => 1,
@@ -812,6 +813,8 @@ const CALL_NAMES: &[&str] = &[
     "group",
     "animate",
     "character",
+    "soft_body",
+    "blando",
     "rig",
     "rig_character",
     "rig_clips",
@@ -1043,6 +1046,10 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "jiggle" | "rebote" => &[
             "name", "on", "rig", "parts", "part", "bone", "pivot", "bones", "stiffness", "damping", "amount", "max_angle",
             "clips",
+        ],
+        "soft_body" | "blando" => &[
+            "part", "motion", "quality", "stiffness", "damping", "bounce", "friction", "height", "velocity", "spin", "push",
+            "amount", "duration", "fps", "floor", "resolution", "collide",
         ],
         "fluid" | "fluido" => &[
             "name", "kind", "liquid", "quality", "at", "velocity", "width", "size", "radius", "emit", "duration", "particle",
@@ -1852,6 +1859,111 @@ impl<'a> Parser<'a> {
         let note = jiggle::attach(&mut r, s, &verts, self.scene.unit.meters_per_unit()).map_err(|e| format!("{ctx}: {e}"))?;
         self.scene.set_rig(r).map_err(|e| format!("{ctx}: {e}"))?;
         self.scene.push_note(note);
+        Ok(Val::Bool(true))
+    }
+
+    /// `soft_body(...)` / `blando(...)`: turns a part into a jelly rig with baked wobble clips.
+    fn eval_soft_body(&mut self, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        use sculta_core::softbody::{self, Motion, Quality, SoftSpec};
+        let name = pos
+            .first()
+            .or_else(|| kw.get("part"))
+            .ok_or(format!("{ctx}: give the part to make soft, e.g. blando(\"gel\", \"caer\")"))?
+            .as_str(ctx)?
+            .trim()
+            .to_string();
+        let motions_list = || Motion::ALL.iter().map(|m| format!("{}/{}", m.name(), m.spanish())).collect::<Vec<_>>().join(", ");
+        let mut s = SoftSpec::new(&name);
+        if let Some(v) = kw.get("motion").or_else(|| pos.get(1)) {
+            let words: Vec<String> = match v {
+                Val::Str(x) => vec![x.clone()],
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+                _ => return Err(format!("{ctx}: motion= is one motion or a list ({})", motions_list())),
+            };
+            s.motions.clear();
+            for w in words {
+                let m = Motion::parse(&w).ok_or(format!("{ctx}: unknown motion '{w}' (motions: {})", motions_list()))?;
+                if !s.motions.contains(&m) {
+                    s.motions.push(m);
+                }
+            }
+        }
+        if let Some(v) = kw.get("quality") {
+            let q = v.as_str(ctx)?;
+            s.quality = Quality::parse(q).ok_or(format!("{ctx}: quality= is \"pc\" (more bones, 4 weights) or \"movil\" (fewer bones, 2 weights), got '{q}'"))?;
+        }
+        let num = |k: &str| kw.get(k).map(|v| v.as_num(ctx)).transpose();
+        for (k, slot) in [
+            ("stiffness", &mut s.stiffness),
+            ("damping", &mut s.damping),
+            ("bounce", &mut s.bounce),
+            ("friction", &mut s.friction),
+            ("height", &mut s.height),
+            ("amount", &mut s.amount),
+        ] {
+            if let Some(x) = num(k)? {
+                *slot = x;
+            }
+        }
+        if let Some(v) = kw.get("velocity") {
+            s.velocity = v.as_vec3(ctx)?;
+        }
+        if let Some(v) = kw.get("spin") {
+            s.spin = v.as_vec3(ctx)?;
+        }
+        if let Some(v) = kw.get("push") {
+            s.push = Some(v.as_vec3(ctx)?);
+        }
+        s.duration = num("duration")?;
+        if let Some(x) = num("fps")? {
+            if !(x.is_finite() && x.fract() == 0.0 && (1.0..=1000.0).contains(&x)) {
+                return Err(format!("{ctx}: fps= must be a whole number"));
+            }
+            s.fps = x as u32;
+        }
+        if let Some(x) = num("resolution")? {
+            if !(x.is_finite() && x.fract() == 0.0 && (1.0..=100.0).contains(&x)) {
+                return Err(format!("{ctx}: resolution= must be a whole number"));
+            }
+            s.resolution = Some(x as usize);
+        }
+        if let Some(v) = kw.get("floor") {
+            s.floor = match v {
+                Val::Bool(false) => None,
+                Val::Bool(true) => Some(0.0),
+                _ => Some(v.as_num(ctx)?),
+            };
+        }
+        let mut tris = Vec::new();
+        if let Some(v) = kw.get("collide") {
+            let names: Vec<String> = match v {
+                Val::Str(x) => vec![x.trim().to_string()],
+                Val::List(items) => items.iter().map(|i| i.as_str(ctx).map(|x| x.trim().to_string())).collect::<Result<_, _>>()?,
+                _ => return Err(format!("{ctx}: collide= is a part name or a list of part names, e.g. collide=[\"mesa\"]")),
+            };
+            for n in names {
+                if n == name {
+                    return Err(format!("{ctx}: collide= can't list the soft part itself"));
+                }
+                let mesh = self.scene.get_part(&n).map_err(|e| format!("{ctx}: collide=: {e}"))?.triangulated();
+                for f in &mesh.faces {
+                    if f.verts.len() == 3 {
+                        tris.push([mesh.verts[f.verts[0]], mesh.verts[f.verts[1]], mesh.verts[f.verts[2]]]);
+                    }
+                }
+            }
+        }
+        if self.scene.rig(&name).is_some() {
+            return Err(format!("{ctx}: '{name}' is already a character or effect"));
+        }
+        let mesh = std::sync::Arc::clone(self.scene.get_part(&name).map_err(|e| format!("{ctx}: {e}"))?);
+        let mpu = self.scene.unit.meters_per_unit();
+        let (rig, notes) = softbody::bake(&s, &mesh, &tris, mpu).map_err(|e| format!("{ctx}: {e}"))?;
+        self.scene.remove_part(&name).map_err(|e| format!("{ctx}: {e}"))?;
+        self.scene.set_rig(rig).map_err(|e| format!("{ctx}: {e}"))?;
+        for n in notes {
+            self.scene.push_note(n);
+        }
         Ok(Val::Bool(true))
     }
 
@@ -3659,6 +3771,7 @@ impl<'a> Parser<'a> {
             "cloth" | "tela" => return self.eval_cloth(&pos, &kw, &ctx),
             "jiggle" | "rebote" => return self.eval_jiggle(&pos, &kw, &ctx),
             "fluid" | "fluido" => return self.eval_fluid(&pos, &kw, &ctx),
+            "soft_body" | "blando" => return self.eval_soft_body(&pos, &kw, &ctx),
             "group" => {
                 let path = pos
                     .first()

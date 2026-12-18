@@ -46,6 +46,7 @@ pub mod remesh;
 pub mod render;
 pub mod rig;
 pub mod scene;
+pub mod softbody;
 pub mod shader;
 pub mod selector;
 pub(crate) mod simd;
