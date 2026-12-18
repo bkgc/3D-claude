@@ -66,6 +66,22 @@ cd examples/kaykit_personajes
 sculta eval --no-strict --scene maniqui.sculta -o maniqui.glb
 ```
 
+## Telas y cuerdas
+
+[examples/telas/](telas/) · Guía: [telas-y-cuerdas.md](../docs/how-to/telas-y-cuerdas.md)
+
+![Capa sobre un personaje](../docs/images/telas/capa.gif)
+
+| Escena | Qué muestra |
+|---|---|
+| `bandera.sculta` | Bandera en un mástil, estandarte en una viga y puente de cuerda, con viento en bucle. |
+| `capa.sculta` | Capa sobre un personaje de KayKit, simulada en quieto, lanzar, recoger y correr. |
+
+```sh
+cd examples/telas
+sculta eval --no-strict --scene capa.sculta -o capa.glb
+```
+
 ## Modelos FBX y paletas de color
 
 [examples/kaykit/](kaykit/) · Muebles de KayKit cargados desde FBX: variantes de color con otra
